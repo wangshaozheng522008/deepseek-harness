@@ -963,6 +963,8 @@ describe('HarnessSdkJsonRpcServer', () => {
     const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
 
     await expect(server.shutdown()).rejects.toBe(listenerFailure)
-    expect(on).toHaveBeenCalledTimes(4)
+    // 5 listeners: session/event, agent/status, session/created, subagent/end,
+    // and the approval/request bridge registered by bridgeApprovalAndQuestions.
+    expect(on).toHaveBeenCalledTimes(5)
   })
 })

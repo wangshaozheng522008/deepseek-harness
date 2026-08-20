@@ -1,0 +1,4 @@
+dist/
+runtime/
+*.vsix
+.sessions/

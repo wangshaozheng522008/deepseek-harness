@@ -333,6 +333,25 @@ export class HarnessClient {
   }
 
   /**
+   * Install a handler for server-to-client JSON-RPC requests (methods like
+   * `approval/ask` and `userQuestion/ask` that the runtime forwards from
+   * `ctx.approval.request()` and `ctx.userQuestions.ask()`). Replaces any
+   * prior handler. The handler resolves to the response `result`; a rejection
+   * becomes a `-32603` error frame on the wire. Calls {@link start} lazily so
+   * the transport is ready before the first request can arrive.
+   * @param handler - resolves to the response result; method and params are
+   * normalized the same way as notifications.
+   */
+  onRequest(handler: (method: string, params: Record<string, unknown>) => Promise<unknown>): void {
+    this.start()
+    // start() either sets the transport or throws before returning, so the
+    // non-null assertion is reachable only after a successful spawn.
+    /* v8 ignore next -- start() either sets the transport or throws */
+    if (this.transport === undefined) throw new TransportClosedError('DeepSeek Harness runtime is not running')
+    this.transport.onRequest(handler)
+  }
+
+  /**
    * Subscribe to server notifications.
    * @param filter - optional predicate; omitted means every notification.
    * @returns the subscription handle; close it to stop delivery. After

@@ -97,6 +97,99 @@ export interface HarnessSdkNotificationMap {
   'subagent.finished': SubagentFinishedNotification
 }
 
+/**
+ * Closed approval outcomes mirrored from `@deepseek-ai/dsh-user-approval` so
+ * this protocol package stays free of cordis/service imports (browser type
+ * chains consume it without the Context augmentation). Keep in sync with
+ * `ApprovalOutcome`.
+ */
+export type SdkApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
+
+/** One selectable answer offered to the user (mirrors `AskUserQuestionOption`). */
+export interface SdkAskUserQuestionOption {
+  /** User-facing label. */
+  label: string
+  /** Optional extra context rendered by capable UIs. */
+  description?: string
+}
+
+/** One question in a user-questions request (mirrors `AskUserQuestionItem`). */
+export interface SdkAskUserQuestionItem {
+  /** Stable caller-provided question id, echoed in the answer. */
+  id: string
+  /** The question to display. */
+  question: string
+  /** Optional supporting detail rendered with the question but kept out of option labels. */
+  detail?: string
+  /** Optional short heading/group label. */
+  header?: string
+  /** Optional choices the UI can render as a menu. */
+  options?: SdkAskUserQuestionOption[]
+  /** Whether more than one option may be selected. Defaults to single-select. */
+  multiSelect?: boolean
+}
+
+/** Answer to one question (mirrors `AskUserQuestionAnswerItem`). */
+export interface SdkAskUserQuestionAnswerItem {
+  /** The answered question id. */
+  id: string
+  /** Selected option labels. May accompany custom text for a multi-select question. */
+  selected: string[]
+  /** Optional free-text "Other" answer. */
+  custom?: string
+}
+
+/** The human's answer (mirrors `AskUserQuestionAnswer`). */
+export interface SdkAskUserQuestionAnswer {
+  /** Structured answers keyed by question id. */
+  answers: SdkAskUserQuestionAnswerItem[]
+}
+
+/**
+ * `approval/ask` payload: the server asks the client to decide one approval
+ * request surfaced by `ctx.approval.request()`. The client resolves with an
+ * `ApprovalAskResult`; a rejection becomes a fail-closed `'unavailable'`.
+ */
+export interface ApprovalAskParams {
+  /** Session whose agent raised the request (routes the UI answer). */
+  sessionId: string
+  /** The tool the question is about. */
+  toolName: string
+  /** The exact tool call being decided, when the asker had one. */
+  callId?: string
+  /** The asker's human-readable explanation of why it is asking. */
+  reason?: string
+}
+
+/** Client-side decision for one {@link ApprovalAskParams}. */
+export interface ApprovalAskResult {
+  /** The closed outcome; `'allowed-once'` is the only grant. */
+  outcome: SdkApprovalOutcome
+}
+
+/**
+ * `userQuestion/ask` payload: the server forwards one `ctx.userQuestions.ask()`
+ * call so the client's UI can collect the human's answer.
+ */
+export interface UserQuestionAskParams {
+  /** Session whose agent asked (absent for non-agent callers). */
+  sessionId?: string
+  /** The questions to display. */
+  questions: SdkAskUserQuestionItem[]
+}
+
+/** Client-side answer for one {@link UserQuestionAskParams}. */
+export interface UserQuestionAskResult {
+  /** The human's structured answer. */
+  answer: SdkAskUserQuestionAnswer
+}
+
+/** Server-to-client request methods with their param and result shapes. */
+export interface HarnessSdkServerRequestMap {
+  'approval/ask': { params: ApprovalAskParams; result: ApprovalAskResult }
+  'userQuestion/ask': { params: UserQuestionAskParams; result: UserQuestionAskResult }
+}
+
 /** Client-to-server request methods with their param and result shapes. */
 export interface HarnessSdkRequestMap {
   'initialize': { params: InitializeParams; result: InitializeResult }

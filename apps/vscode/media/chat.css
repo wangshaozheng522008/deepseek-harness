@@ -1,0 +1,185 @@
+:root {
+  --dsh-bg: var(--vscode-editor-background);
+  --dsh-fg: var(--vscode-editor-foreground);
+  --dsh-muted: var(--vscode-descriptionForeground);
+  --dsh-border: var(--vscode-panel-border, rgba(128, 128, 128, 0.2));
+  --dsh-user: var(--vscode-inputOption-activeBorder, #4a90d9);
+  --dsh-assistant: var(--vscode-textLink-foreground, #4a90d9);
+  --dsh-button: var(--vscode-button-background);
+  --dsh-button-fg: var(--vscode-button-foreground);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--vscode-editor-font-family, system-ui, sans-serif);
+  font-size: var(--vscode-editor-font-size, 13px);
+  color: var(--dsh-fg);
+  background: var(--dsh-bg);
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.message {
+  padding: 6px 8px;
+  border-radius: 4px;
+  border-left: 3px solid transparent;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.message-user {
+  border-left-color: var(--dsh-user);
+  background: rgba(74, 144, 217, 0.08);
+}
+
+.message-assistant {
+  border-left-color: var(--dsh-assistant);
+}
+
+.message-system {
+  border-left-color: var(--dsh-muted);
+  color: var(--dsh-muted);
+  font-style: italic;
+}
+
+.message-error {
+  border-left-color: var(--vscode-errorForeground, #f44336);
+  color: var(--vscode-errorForeground, #f44336);
+  background: rgba(244, 67, 54, 0.08);
+  font-style: italic;
+}
+
+.message-reasoning {
+  border-left-color: var(--vscode-descriptionForeground);
+  color: var(--vscode-descriptionForeground);
+  font-size: 0.9em;
+}
+
+.reasoning-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+  padding: 2px 0;
+}
+
+.reasoning-toggle::before {
+  content: '▸';
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+
+.reasoning-toggle.open::before {
+  transform: rotate(90deg);
+}
+
+.reasoning-body {
+  display: none;
+  margin-top: 4px;
+  padding-left: 14px;
+  white-space: pre-wrap;
+}
+
+.reasoning-body.open {
+  display: block;
+}
+
+.message-text {
+  white-space: pre-wrap;
+}
+
+.approval-bar {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.approval-bar button {
+  flex: 1;
+  padding: 4px 8px;
+  border: 1px solid var(--dsh-border);
+  background: var(--dsh-bg);
+  color: var(--dsh-fg);
+  border-radius: 3px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.approval-bar button:first-child {
+  background: var(--dsh-button);
+  color: var(--dsh-button-fg);
+  border-color: transparent;
+}
+
+.input-bar {
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--dsh-border);
+}
+
+.settings-bar {
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--dsh-border);
+  flex-wrap: wrap;
+}
+
+.settings-bar select {
+  flex: 1;
+  min-width: 100px;
+  padding: 4px 6px;
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  border: 1px solid var(--vscode-dropdown-border, var(--dsh-border));
+  border-radius: 3px;
+  font: inherit;
+}
+
+#input {
+  flex: 1;
+  resize: none;
+  padding: 6px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, var(--dsh-border));
+  border-radius: 3px;
+  font: inherit;
+}
+
+#input:focus {
+  outline: 1px solid var(--vscode-focusBorder, var(--dsh-user));
+  border-color: var(--vscode-focusBorder, var(--dsh-user));
+}
+
+#send {
+  padding: 6px 12px;
+  background: var(--dsh-button);
+  color: var(--dsh-button-fg);
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+  font: inherit;
+}
+
+#send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

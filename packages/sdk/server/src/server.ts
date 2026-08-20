@@ -24,6 +24,7 @@ import type {
   SubagentFinishedNotification,
   SubagentStartedNotification,
 } from '@deepseek-ai/dsh-sdk-protocol'
+import { bridgeApprovalAndQuestions } from './approval-bridge.ts'
 
 interface SessionRecord {
   handle: AgentHandle
@@ -101,6 +102,9 @@ export class HarnessSdkJsonRpcServer {
       }
       transport.notify('subagent.finished', payload)
     }))
+    // Forward approval requests and user questions to the SDK client; a
+    // connected client (VSCode extension, Python SDK) surfaces them in its UI.
+    this.disposers.push(bridgeApprovalAndQuestions(ctx, transport))
   }
 
   /**

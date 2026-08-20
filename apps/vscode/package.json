@@ -1,0 +1,192 @@
+{
+  "name": "dsh-vscode",
+  "displayName": "DeepSeek Harness",
+  "description": "Interact with DeepSeek Harness (dsh) agents, sessions, and approvals directly from VSCode.",
+  "version": "0.1.0-rc.7",
+  "license": "MIT",
+  "publisher": "deepseek-ai",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onView:dsh.chatView",
+    "onCommand:dsh.newSession",
+    "onCommand:dsh.sendMessage",
+    "onCommand:dsh.listSessions",
+    "onCommand:dsh.restoreSession",
+    "onCommand:dsh.approveTool",
+    "onCommand:dsh.denyTool",
+    "onCommand:dsh.injectContext"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "dsh-sidebar",
+          "title": "DeepSeek Harness",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "dsh-sidebar": [
+        {
+          "type": "webview",
+          "id": "dsh.chatView",
+          "name": "Chat"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "dsh.chatView",
+        "contents": "No active session.\n[New Session](command:dsh.newSession)"
+      }
+    ],
+    "commands": [
+      {
+        "command": "dsh.newSession",
+        "title": "New Session",
+        "category": "DeepSeek Harness"
+      },
+      {
+        "command": "dsh.sendMessage",
+        "title": "Send Message",
+        "category": "DeepSeek Harness"
+      },
+      {
+        "command": "dsh.listSessions",
+        "title": "List Sessions",
+        "category": "DeepSeek Harness"
+      },
+      {
+        "command": "dsh.restoreSession",
+        "title": "Restore Session",
+        "category": "DeepSeek Harness"
+      },
+      {
+        "command": "dsh.approveTool",
+        "title": "Approve Tool",
+        "category": "DeepSeek Harness"
+      },
+      {
+        "command": "dsh.denyTool",
+        "title": "Deny Tool",
+        "category": "DeepSeek Harness"
+      },
+      {
+        "command": "dsh.injectContext",
+        "title": "Inject Workspace Context",
+        "category": "DeepSeek Harness"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "dsh.newSession"
+        },
+        {
+          "command": "dsh.listSessions"
+        },
+        {
+          "command": "dsh.restoreSession"
+        },
+        {
+          "command": "dsh.injectContext"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "dsh.newSession",
+          "when": "view == dsh.chatView",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "DeepSeek Harness",
+      "properties": {
+        "dsh.runtimeCommand": {
+          "type": "string",
+          "default": "",
+          "description": "Path to an external dsh-jsonrpc-agent executable. Leave empty to use the runtime bundled with this extension (zero external dependencies)."
+        },
+        "dsh.runtimeArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Arguments passed to dsh.runtimeCommand (e.g. a cordis.yml path or a node script entry)."
+        },
+        "dsh.cordisConfig": {
+          "type": "string",
+          "description": "Path to cordis.yml for the runtime. When set, appended to dsh.runtimeArgs."
+        },
+        "dsh.provider": {
+          "type": "string",
+          "default": "deepseek-official",
+          "description": "Provider route for SDK-created agents."
+        },
+        "dsh.model": {
+          "type": "string",
+          "default": "deepseek-v4-flash",
+          "description": "Model for SDK-created agents."
+        },
+        "dsh.apiKey": {
+          "type": "string",
+          "default": "",
+          "description": "DeepSeek API key. When set, overrides the dsh.apiKeyEnv environment variable and is passed to the runtime subprocess as DEEPSEEK_API_KEY."
+        },
+        "dsh.thinking": {
+          "type": "string",
+          "enum": [
+            "enabled",
+            "disabled"
+          ],
+          "default": "enabled",
+          "description": "Whether the DeepSeek reasoning model should output thinking content. Start a new session to apply changes."
+        },
+        "dsh.reasoningEffort": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "max"
+          ],
+          "default": "max",
+          "description": "Reasoning effort for the DeepSeek model. Start a new session to apply changes."
+        },
+        "dsh.sessionRoot": {
+          "type": "string",
+          "default": ".dsh-sessions",
+          "description": "Directory (relative to workspace root) where session logs are persisted."
+        },
+        "dsh.apiKeyEnv": {
+          "type": "string",
+          "default": "DEEPSEEK_API_KEY",
+          "description": "Environment variable name carrying the DeepSeek API key; passed through to the runtime subprocess."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc -p tsconfig.json --watch",
+    "pack:runtime": "node scripts/pack-runtime.mjs",
+    "package": "npm run build && npm run pack:runtime && vsce package --no-yarn --no-dependencies"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-sdk-client": "workspace:^"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^6.0.3",
+    "@vscode/vsce": "^3.0.0"
+  }
+}
