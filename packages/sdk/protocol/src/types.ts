@@ -1,5 +1,5 @@
 /**
- * Named wire types for the DeepSeek Harness SDK runtime protocol: the three
+ * Named wire types for the DeepSeek Harness SDK runtime protocol: the six
  * request/result pairs and the four server-to-client notification payloads
  * exchanged over the newline-delimited JSON-RPC stdio transport. The server
  * plugin (`@deepseek-ai/dsh-sdk-jsonrpc-server`) and SDK clients share these shapes;
@@ -36,6 +36,8 @@ export interface SessionPromptParams {
   sessionId: string
   /** The prompt content blocks, sent verbatim as the user message. */
   contentBlocks: ContentBlock[]
+  /** Model snapshot for the turn created by this message; later UI changes cannot affect that turn. */
+  model?: string
 }
 
 /** Durable enqueue receipt for one prompt. */
@@ -43,6 +45,36 @@ export interface SessionPromptResult {
   /** Identity of the queued user message. */
   messageId: string
 }
+
+/** Parameters for reading one session's complete validated event log. */
+export interface SessionHistoryParams {
+  /** Session whose history should be read. */
+  sessionId: string
+}
+
+/** Complete logical event history for one session. */
+export interface SessionHistoryResult {
+  /** Validated contiguous events in log order. */
+  events: SessionEvent[]
+}
+
+/** Parameters for stopping one session's active turn. */
+export interface SessionCancelParams {
+  /** Live SDK-owned session to stop. */
+  sessionId: string
+}
+
+/** Acceptance receipt for a session cancellation request. */
+export interface SessionCancelResult {
+  /** Always true after the request reaches a known live session. */
+  accepted: true
+}
+
+/** Empty parameters for enumerating active loader entries. */
+export type LoaderListParams = Record<string, never>
+
+/** Active loader entry ids in loader order. */
+export type LoaderListResult = string[]
 
 /** Deployment-mapped SDK outcome: `ok` for an accepted result, `error` otherwise. */
 export type SdkRunStatus = 'ok' | 'error'
@@ -194,5 +226,8 @@ export interface HarnessSdkServerRequestMap {
 export interface HarnessSdkRequestMap {
   'initialize': { params: InitializeParams; result: InitializeResult }
   'session/prompt': { params: SessionPromptParams; result: SessionPromptResult }
+  'session/history': { params: SessionHistoryParams; result: SessionHistoryResult }
+  'session/cancel': { params: SessionCancelParams; result: SessionCancelResult }
+  'loader/list': { params: LoaderListParams; result: LoaderListResult }
   'shutdown': { params: undefined; result: Record<string, never> }
 }

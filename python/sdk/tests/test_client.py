@@ -12,6 +12,46 @@ import pytest
 from deepseek_harness import DeepSeekHarness, HarnessClient, HarnessConfig, Notification, SdkProtocolError
 
 
+def test_low_level_session_management_requests(tmp_path: Path) -> None:
+    script = tmp_path / "fake_management_runtime.py"
+    script.write_text(
+        """
+import json
+import sys
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg.get("method")
+    if method == "initialize":
+        result = {"serverInfo": {"name": "fake-runtime", "version": "1"}}
+    elif method == "session/history":
+        result = {"events": [{"type": "turn/end", "seq": 0, "time": 0, "data": {"reason": {"kind": "completed"}}}]}
+    elif method == "session/cancel":
+        result = {"accepted": True}
+    elif method == "loader/list":
+        result = ["sdk-jsonrpc-server", "agent-spine"]
+    elif method == "shutdown":
+        result = {}
+    else:
+        continue
+    print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}), flush=True)
+    if method == "shutdown":
+        break
+""".strip()
+    )
+    client = HarnessClient(HarnessConfig(launch_args_override=(sys.executable, str(script))))
+    try:
+        client.start()
+        client.initialize(cwd=str(tmp_path), provider="mock", model="mock")
+        assert client.session_history("s") == [
+            {"type": "turn/end", "seq": 0, "time": 0, "data": {"reason": {"kind": "completed"}}}
+        ]
+        assert client.session_cancel("s") is None
+        assert client.list_enabled_plugins() == ["sdk-jsonrpc-server", "agent-spine"]
+    finally:
+        client.close()
+
+
 def test_high_level_sdk_runs_turn_and_collects_final_response(tmp_path: Path) -> None:
     script = tmp_path / "fake_runtime.py"
     env_dump = tmp_path / "env.json"
@@ -464,7 +504,7 @@ for line in sys.stdin:
         print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"serverInfo": {"name": "fake-dsh"}}}), flush=True)
     elif method == "session/prompt":
         params = msg.get("params") or {}
-        print(json.dumps({"jsonrpc": "2.0", "method": "llm/request", "params": {"requestId": "req-1", "sessionId": params["sessionId"], "model": "dsagent", "messages": []}}), flush=True)
+        print(json.dumps({"jsonrpc": "2.0", "method": "llm/request", "params": {"requestId": "req-1", "sessionId": params["sessionId"], "model": params.get("model"), "messages": []}}), flush=True)
         print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"messageId": "message-1"}}), flush=True)
     elif method == "shutdown":
         print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {}}), flush=True)
@@ -478,10 +518,11 @@ for line in sys.stdin:
         init = client.initialize(provider="deepseek-official", cwd="/workspace", model="dsagent")
         assert init.serverInfo.name == "fake-dsh"
 
-        client.session_prompt("main", [{"type": "text", "text": "fix it"}])
+        client.session_prompt("main", [{"type": "text", "text": "fix it"}], model="turn-model")
         notification = client.next_notification()
         assert notification.method == "llm/request"
         assert notification.payload["requestId"] == "req-1"
+        assert notification.payload["model"] == "turn-model"
     assert notification.payload["sessionId"] == "main"
 
 

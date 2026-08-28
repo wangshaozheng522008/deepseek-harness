@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-28-vscode-plugin-inventory-dialog.md
+2026-08-28-vscode-plugin-inventory-dialog.md: b4899162d833ee9faf76495b1c5cf4fe7beb47fd
+2026-08-28-vscode-plugin-inventory-dialog.zh.md: ab57efd5e48781adacab848aa5e7786067a3139c

@@ -9,10 +9,13 @@
 import * as vscode from 'vscode'
 import { ChatViewProvider } from './chatViewProvider'
 import { HarnessManager } from './harnessManager'
-import { registerCommands, createWebviewMessageRouter } from './commands'
+import { registerCommands, createWebviewMessageRouter, type ConversationState } from './commands'
 import type { ChatMessage } from './types'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
+import { parseConfiguredPluginIds } from './pluginInventory'
+import type { UsageMetrics } from './usageMetrics'
+import { normalizeReasoningSettings, type PersistedReasoningEffort } from './reasoningSettings'
 
 let manager: HarnessManager | undefined
 
@@ -24,26 +27,76 @@ export function activate(context: vscode.ExtensionContext): void {
   void vscode.commands.executeCommand('setContext', 'dsh.activated', true)
   const output = vscode.window.createOutputChannel('DeepSeek Harness')
   output.appendLine('[dsh-vscode] extension activated')
-  const messages: ChatMessage[] = []
+  const conversations = new Map<string, ConversationState>()
+  const runtimeState = { running: false }
 
   const appendMessage = (message: ChatMessage): void => {
-    messages.push(message)
+    const sessionId = manager?.sessionId
+    if (sessionId === undefined) return
+    let conversation = conversations.get(sessionId)
+    if (conversation === undefined) {
+      conversation = {
+        messages: [],
+        updatedAt: Date.now(),
+        hydrated: true,
+        persisted: false,
+        metrics: { turnInputTokens: 0, turnOutputTokens: 0 },
+      }
+      conversations.set(sessionId, conversation)
+    }
+    // Deduplicate: subscribeSessionTree replays the full session event history,
+    // so the same message may be appended multiple times.
+    if (conversation.messages.some(existing => existing.id === message.id)) return
+    conversation.messages.push(message)
+    conversation.updatedAt = Date.now()
     view.postMessage({ type: 'appendMessage', message })
   }
-  const updateMessage = (id: string, text: string): void => {
-    const existing = messages.find(m => m.id === id)
-    if (existing !== undefined) existing.text = text
-    view.postMessage({ type: 'updateMessage', id, text })
+  const updateMessage = (id: string, text: string, reasoningStatus?: 'thinking' | 'completed'): void => {
+    const sessionId = manager?.sessionId
+    const conversation = sessionId === undefined ? undefined : conversations.get(sessionId)
+    const existing = conversation?.messages.find(message => message.id === id)
+    if (existing !== undefined) {
+      existing.text = text
+      if (reasoningStatus !== undefined) existing.reasoningStatus = reasoningStatus
+    }
+    if (conversation !== undefined) conversation.updatedAt = Date.now()
+    view.postMessage({
+      type: 'updateMessage',
+      id,
+      text,
+      ...(reasoningStatus === undefined ? {} : { reasoningStatus }),
+    })
   }
   const onApprovalResolved = (id: string): void => {
     view.postMessage({ type: 'approvalResolved', id })
   }
   const onSessionStatus = (status: 'idle' | 'running'): void => {
+    runtimeState.running = status === 'running'
     void vscode.commands.executeCommand('setContext', 'dsh.running', status === 'running')
-    if (status === 'idle') view.postMessage({ type: 'sessionEnded' })
+    view.postMessage({ type: status === 'idle' ? 'sessionEnded' : 'sessionRunning' })
   }
 
-  manager = new HarnessManager(appendMessage, updateMessage, onApprovalResolved, onSessionStatus, line => output.appendLine(line))
+  const onUsageMetrics = (metrics: UsageMetrics): void => {
+    const sessionId = manager?.sessionId
+    if (sessionId === undefined) return
+    let conversation = conversations.get(sessionId)
+    if (conversation === undefined) {
+      conversation = { messages: [], updatedAt: Date.now(), hydrated: true, persisted: false, metrics }
+      conversations.set(sessionId, conversation)
+    } else {
+      conversation.metrics = metrics
+    }
+    view.postMessage({ type: 'showUsageMetrics', metrics })
+  }
+
+  manager = new HarnessManager(
+    appendMessage,
+    updateMessage,
+    onApprovalResolved,
+    onSessionStatus,
+    onUsageMetrics,
+    line => output.appendLine(line),
+  )
 
   const getRuntimeConfigPath = async (): Promise<string> => {
     const baseCordis = vscode.Uri.joinPath(context.extensionUri, 'runtime', 'cordis.yml').fsPath
@@ -51,35 +104,55 @@ export function activate(context: vscode.ExtensionContext): void {
     await mkdir(dir, { recursive: true })
     const out = join(dir, 'cordis.yml')
     const config = vscode.workspace.getConfiguration('dsh')
-    const thinking = config.get<'enabled' | 'disabled'>('thinking') ?? 'enabled'
-    const reasoningEffort = config.get<'low' | 'medium' | 'max'>('reasoningEffort') ?? 'max'
+    const settings = normalizeReasoningSettings(
+      config.get<'enabled' | 'disabled'>('thinking') ?? 'enabled',
+      config.get<PersistedReasoningEffort>('reasoningEffort') ?? 'max',
+    )
     const base = await readFile(baseCordis, 'utf8')
     const patched = base
-      .replace(/thinking:\s*\w+/, `thinking: ${thinking}`)
-      .replace(/reasoningEffort:\s*\w+/, `reasoningEffort: ${reasoningEffort}`)
+      .replace(/thinking:\s*\w+/, `thinking: ${settings.thinking}`)
+      .replace(/reasoningEffort:\s*\w+/, `reasoningEffort: ${settings.reasoningEffort}`)
     await writeFile(out, patched, 'utf8')
     return out
   }
 
   const onSettingsChanged = async (): Promise<void> => {
     await getRuntimeConfigPath()
-    view.postMessage({ type: 'appendMessage', message: { id: `sys-${Date.now()}`, role: 'system', text: 'Settings updated. Start a new session to apply model or reasoning changes.' } })
   }
 
   const view = new ChatViewProvider(context.extensionUri, createWebviewMessageRouter({ getRuntimeConfigPath, onSettingsChanged }))
 
-  context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider('dsh.chatView', view, { webviewOptions: { retainContextWhenHidden: true } }),
-  )
+  const getConfiguredPluginIds = async (): Promise<string[] | undefined> => {
+    const config = vscode.workspace.getConfiguration('dsh')
+    const userCommand = config.get<string>('runtimeCommand')
+    let configPath: string
+    if (userCommand !== undefined && userCommand !== '' && userCommand !== 'dsh-jsonrpc-agent') {
+      const configuredPath = config.get<string>('cordisConfig')
+      if (configuredPath === undefined || configuredPath === '') return undefined
+      const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd()
+      configPath = isAbsolute(configuredPath) ? configuredPath : resolve(workspaceRoot, configuredPath)
+    } else {
+      configPath = await getRuntimeConfigPath()
+    }
+    return parseConfiguredPluginIds(await readFile(configPath, 'utf8'))
+  }
+
   context.subscriptions.push(...registerCommands({
     manager,
     view,
-    messages,
+    conversations,
+    runtimeState,
     extensionUri: context.extensionUri,
     globalStorageUri: context.globalStorageUri,
+    secrets: context.secrets,
+    workspaceState: context.workspaceState,
     getRuntimeConfigPath,
+    getConfiguredPluginIds,
     log: (...values) => output.appendLine(values.map(v => typeof v === 'string' ? v : JSON.stringify(v)).join(' ')),
   }))
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider('dsh.chatView', view, { webviewOptions: { retainContextWhenHidden: true } }),
+  )
 
   context.subscriptions.push({
     dispose: async () => {

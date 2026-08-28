@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   DeepSeekHarness,
   HarnessClient,
@@ -243,6 +243,31 @@ describe('DeepSeekHarness', () => {
 })
 
 describe('HarnessClient', () => {
+  it('sends the optional turn model with session/prompt', async () => {
+    const client = new HarnessClient(fakeLaunch())
+    const request = vi.spyOn(client, 'request').mockResolvedValue({ messageId: 'message-1' })
+
+    await expect(client.prompt('s', normalizeInput('hi'), { model: 'model-b' }))
+      .resolves.toBe('message-1')
+    expect(request).toHaveBeenCalledWith('session/prompt', {
+      sessionId: 's',
+      contentBlocks: normalizeInput('hi'),
+      model: 'model-b',
+    })
+  })
+
+  it('reads history, cancels a session, and lists loader entries', async () => {
+    const client = new HarnessClient(fakeLaunch())
+    cleanups.push(() => client.close())
+    await client.initialize({ cwd: process.cwd(), provider: 'p', model: 'm' })
+
+    await expect(client.sessionHistory('s')).resolves.toEqual([
+      { type: 'turn/end', seq: 0, time: 0, data: { reason: { kind: 'completed' } } },
+    ])
+    await expect(client.cancelSession('s')).resolves.toBeUndefined()
+    await expect(client.listEnabledPlugins()).resolves.toEqual(['sdk-jsonrpc-server', 'agent-spine'])
+  })
+
   it('times out a hung request at the per-call bound', async () => {
     const client = new HarnessClient(fakeLaunch({ FAKE_HANG_PROMPT: '1' }))
     cleanups.push(() => client.close())

@@ -222,6 +222,15 @@ reader.on('line', (line) => {
       respond({ messageId })
       return
     }
+    case 'session/history':
+      respond({ events: [{ type: 'turn/end', seq: 0, time: 0, data: { reason: { kind: 'completed' } } }] })
+      return
+    case 'session/cancel':
+      respond({ accepted: true })
+      return
+    case 'loader/list':
+      respond(['sdk-jsonrpc-server', 'agent-spine'])
+      return
     case 'shutdown':
       respond({})
       // An EOF-ignoring fake also refuses the protocol exit, so the client's

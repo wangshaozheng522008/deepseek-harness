@@ -2,6 +2,7 @@
 src/**
 scripts/**
 tsconfig.json
+README.md
 .sessions/**
 runtime/.sessions/**
 runtime/README*

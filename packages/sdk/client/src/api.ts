@@ -92,7 +92,7 @@ export class DeepSeekHarness implements AsyncDisposable {
   /**
    * Run one prompt on a fresh (or named) session.
    * @param input - prompt text, or content blocks sent verbatim.
-   * @param options - optional session id and per-notification observer.
+  * @param options - optional session id, turn model, and per-notification observer.
    * @returns the owned activity interval.
    */
   run(input: string | ContentBlock[], options?: RunOptions): Promise<RunResult> {
@@ -122,6 +122,8 @@ export class DeepSeekHarness implements AsyncDisposable {
 export interface RunOptions {
   /** Session id to run on; omitted mints a fresh session per call. */
   sessionId?: string
+  /** Model snapshot for this turn; omitted uses the runtime default. */
+  model?: string
   /** Observer invoked with every notification for this session tree, in wire order. */
   onNotification?: (notification: HarnessNotification) => void
 }
@@ -139,11 +141,11 @@ export class HarnessSession {
   /**
    * Queue one prompt, then observe the whole session through its next idle.
    * @param input - prompt text, or content blocks sent verbatim.
-   * @param options - optional per-notification observer.
+  * @param options - optional turn model and per-notification observer.
    * @returns the owned activity interval; rejects on transport loss, timeout,
    * or a protocol error.
    */
-  async run(input: string | ContentBlock[], options?: Pick<RunOptions, 'onNotification'>): Promise<RunResult> {
+  async run(input: string | ContentBlock[], options?: Pick<RunOptions, 'model' | 'onNotification'>): Promise<RunResult> {
     await this.harness.start()
     const client = this.harness.client
     const contentBlocks = normalizeInput(input)
@@ -166,7 +168,11 @@ export class HarnessSession {
       options?.onNotification?.(notification)
     }
     try {
-      const messageId = await client.prompt(this.id, contentBlocks)
+      const messageId = await client.prompt(
+        this.id,
+        contentBlocks,
+        options?.model === undefined ? {} : { model: options.model },
+      )
       let received = false
       while (true) {
         const notification = await subscription.next()

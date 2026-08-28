@@ -10,7 +10,7 @@ import uuid
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, TypeAlias, TypeVar
+from typing import Callable, Literal, TypeAlias, TypeVar, cast
 
 from pydantic import BaseModel
 
@@ -140,10 +140,13 @@ class HarnessClient:
         session_id: str,
         content_blocks: list[JsonObject],
         *,
+        model: str | None = None,
         on_notification: Callable[[Notification], None] | None = None,
         notification_subscription: "NotificationSubscription | None" = None,
     ) -> str:
         payload: JsonObject = {"sessionId": session_id, "contentBlocks": content_blocks}
+        if model is not None:
+            payload["model"] = model
         response = self.request(
             "session/prompt",
             payload,
@@ -153,6 +156,30 @@ class HarnessClient:
             notification_subscription=notification_subscription,
         )
         return response.messageId
+
+    def session_history(self, session_id: str) -> list[JsonObject]:
+        """Read one live or persisted session's complete event history."""
+        response = self.request(
+            "session/history",
+            {"sessionId": session_id},
+            response_model=_SessionHistoryResponse,
+        )
+        return cast(list[JsonObject], response.events)
+
+    def session_cancel(self, session_id: str) -> None:
+        """Stop one live session's active turn while preserving queued input."""
+        self.request(
+            "session/cancel",
+            {"sessionId": session_id},
+            response_model=_SessionCancelResponse,
+        )
+
+    def list_enabled_plugins(self) -> list[str]:
+        """Return active loader entry ids in loader order."""
+        result = self._request_raw("loader/list", {})
+        if not isinstance(result, list) or not all(isinstance(entry, str) for entry in result):
+            raise TypeError("loader/list response must be a list of strings")
+        return result
 
     def request(
         self,
@@ -547,6 +574,14 @@ class NotificationSubscription:
 
 class _SessionPromptResponse(BaseModel):
     messageId: str
+
+
+class _SessionHistoryResponse(BaseModel):
+    events: list[dict[str, object]]
+
+
+class _SessionCancelResponse(BaseModel):
+    accepted: Literal[True]
 
 
 class _ShutdownResponse(BaseModel):

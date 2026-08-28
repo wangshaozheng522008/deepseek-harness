@@ -18,9 +18,11 @@ import {
   JsonRpcResponseError,
   type InitializeParams,
   type InitializeResult,
+  type SessionHistoryResult,
   type SessionPromptParams,
 } from '@deepseek-ai/dsh-sdk-protocol'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { disposeRuntimeProcess } from './dispose.ts'
 import type { HarnessClientOptions, HarnessNotification, NotificationFilter } from './types.ts'
 
@@ -278,15 +280,53 @@ export class HarnessClient {
    * Queue one prompt and return its durable inbox identity.
    * @param sessionId - target session; an unknown id creates it.
    * @param contentBlocks - the user message, sent verbatim.
+   * @param options - optional turn-scoped model snapshot.
    * @returns the queued message id.
    */
-  async prompt(sessionId: string, contentBlocks: ContentBlock[]): Promise<string> {
-    const params: SessionPromptParams = { sessionId, contentBlocks }
+  async prompt(sessionId: string, contentBlocks: ContentBlock[], options: { model?: string } = {}): Promise<string> {
+    const params: SessionPromptParams = { sessionId, contentBlocks, ...options.model === undefined ? {} : { model: options.model } }
     const result = await this.request('session/prompt', { ...params })
     if (!isRecord(result) || typeof result.messageId !== 'string') {
       throw new SdkProtocolError(`session/prompt returned no message id: ${JSON.stringify(result)}`)
     }
     return result.messageId
+  }
+
+  /**
+   * Read one session's complete validated event history.
+   * @param sessionId - live or persisted session identity.
+   * @returns events in log order.
+   */
+  async sessionHistory(sessionId: string): Promise<SessionEvent[]> {
+    const result = await this.request('session/history', { sessionId })
+    if (!isRecord(result) || !Array.isArray(result.events)
+      || !result.events.every(event => isRecord(event) && typeof event.type === 'string')) {
+      throw new SdkProtocolError(`session/history returned an invalid event list: ${JSON.stringify(result)}`)
+    }
+    return (result as unknown as SessionHistoryResult).events
+  }
+
+  /**
+   * Stop one live session's current turn while preserving queued input.
+   * @param sessionId - active session identity.
+   */
+  async cancelSession(sessionId: string): Promise<void> {
+    const result = await this.request('session/cancel', { sessionId })
+    if (!isRecord(result) || result.accepted !== true) {
+      throw new SdkProtocolError(`session/cancel returned no acceptance receipt: ${JSON.stringify(result)}`)
+    }
+  }
+
+  /**
+   * List the runtime's currently active loader entries.
+   * @returns active loader entry ids in loader order.
+   */
+  async listEnabledPlugins(): Promise<string[]> {
+    const result = await this.request('loader/list', {})
+    if (!Array.isArray(result) || !result.every(id => typeof id === 'string')) {
+      throw new SdkProtocolError(`loader/list returned an invalid entry list: ${JSON.stringify(result)}`)
+    }
+    return result
   }
 
   /**

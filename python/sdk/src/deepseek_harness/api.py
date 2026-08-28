@@ -119,9 +119,10 @@ class DeepSeekHarness:
         input: str | list[JsonObject],
         *,
         session_id: str | None = None,
+        model: str | None = None,
         on_notification: Callable[[Notification], None] | None = None,
     ) -> RunResult:
-        return self.start_session(session_id).run(input, on_notification=on_notification)
+        return self.start_session(session_id).run(input, model=model, on_notification=on_notification)
 
 
 class Session:
@@ -133,6 +134,7 @@ class Session:
         self,
         input: str | list[JsonObject],
         *,
+        model: str | None = None,
         on_notification: Callable[[Notification], None] | None = None,
     ) -> RunResult:
         content_blocks = normalize_input(input)
@@ -155,6 +157,7 @@ class Session:
             message_id = self.harness.client.session_prompt(
                 self.id,
                 content_blocks,
+                model=model,
                 notification_subscription=subscription,
             )
 

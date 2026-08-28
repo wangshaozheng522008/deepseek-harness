@@ -7,10 +7,11 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { resolve } from 'node:path'
-import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import { installModelSelection, type Agent, type AgentHandle, type ModelSelectionRef } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { carrierKeyOf, type Scoped } from '@deepseek-ai/dsh-scope'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-session-persistence'
 import type SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import type { SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek'
@@ -18,7 +19,11 @@ import type {
   InitializeParams,
   InitializeResult,
   JsonRpcTransportPeer,
+  SessionCancelParams,
+  SessionCancelResult,
   SessionEventNotification,
+  SessionHistoryParams,
+  SessionHistoryResult,
   SessionPromptParams,
   SessionPromptResult,
   SubagentFinishedNotification,
@@ -28,6 +33,8 @@ import { bridgeApprovalAndQuestions } from './approval-bridge.ts'
 
 interface SessionRecord {
   handle: AgentHandle
+  selection: ModelSelectionRef
+  pendingModels: Map<string, string>
 }
 
 /** Recover the delegating parent from the service-owned scoped carrier. */
@@ -134,6 +141,9 @@ export class HarnessSdkJsonRpcServer {
    * @returns the durable message identity.
    */
   async prompt(params: SessionPromptParams): Promise<SessionPromptResult> {
+    if (params.model !== undefined && params.model.trim() === '') {
+      throw new TypeError('session/prompt model must be a non-empty string')
+    }
     const rec = await this.getOrCreateSession(params.sessionId)
     // An agent-loop-only reload disposes the loop's agents while this record
     // survives; a retained agent accepts followup() silently, so validate the
@@ -142,8 +152,35 @@ export class HarnessSdkJsonRpcServer {
       throw new Error(`session agent was disposed outside the server: ${params.sessionId}`)
     }
     const message = createUserMessage({ content: params.contentBlocks, source: { kind: 'user' } })
+    rec.pendingModels.set(String(message.id), params.model ?? this.model)
     rec.handle.agent.followup(message)
     return { messageId: message.id }
+  }
+
+  /**
+   * Read one live or persisted SDK session without resuming a cold agent.
+   * @param params - target session identity.
+   * @returns the complete validated logical event log.
+   */
+  async history(params: SessionHistoryParams): Promise<SessionHistoryResult> {
+    const live = this.sessions.get(params.sessionId)?.handle.agent.session
+    if (live !== undefined) return { events: [...live.events] }
+    const persistence = this.ctx.get('sessionPersistence')
+    if (persistence === undefined) throw new Error('session persistence is not configured')
+    const inspected = await persistence.inspect(SessionId(params.sessionId))
+    return { events: [...inspected.events] }
+  }
+
+  /**
+   * Stop a live SDK session's active turn while preserving queued input.
+   * @param params - target session identity.
+   * @returns an acceptance receipt.
+   */
+  cancel(params: SessionCancelParams): SessionCancelResult {
+    const record = this.sessions.get(params.sessionId)
+    if (record === undefined) throw new Error(`SDK session is not active: ${params.sessionId}`)
+    record.handle.agent.cancel({ kind: 'user' }, { keepInbox: true })
+    return { accepted: true }
   }
 
   /**
@@ -185,11 +222,28 @@ export class HarnessSdkJsonRpcServer {
   }
 
   /**
-   * Dispatch one incoming JSON-RPC request to its typed handler. Throws (→ a
-   * JSON-RPC error response) on an unknown method.
+   * Enumerate all currently mounted active loader entry ids in the root context.
+   * @returns list of enabled plugin (loader entry) names.
+   */
+  listEnabledPlugins(): string[] {
+    const ids: string[] = []
+    const loader = (this.ctx as unknown as { loader?: { entries?: () => Iterable<{ id?: string }> } }).loader
+    if (loader !== undefined && loader !== null && typeof loader.entries === 'function') {
+      for (const entry of loader.entries()) {
+        if (typeof entry === 'object' && entry !== null && typeof entry.id === 'string') {
+          ids.push(entry.id)
+        }
+      }
+    }
+    return ids
+  }
+
+  /**
+   * Dispatch one inbound SDK protocol request.
    * @param method - the JSON-RPC method name.
    * @param params - the raw params object from the wire.
    * @returns the handler's result, to be serialized as the response.
+   * @throws on invalid params or an unknown method so the transport emits a JSON-RPC error response.
    */
   async handleRequest(method: string, params: Record<string, unknown> | undefined): Promise<unknown> {
     switch (method) {
@@ -197,8 +251,14 @@ export class HarnessSdkJsonRpcServer {
         return this.initialize(params as unknown as InitializeParams)
       case 'session/prompt':
         return this.prompt(params as unknown as SessionPromptParams)
+      case 'session/history':
+        return this.history(params as unknown as SessionHistoryParams)
+      case 'session/cancel':
+        return this.cancel(params as unknown as SessionCancelParams)
       case 'shutdown':
         return this.shutdown()
+      case 'loader/list':
+        return this.listEnabledPlugins()
       default:
         throw new Error(`unknown DeepSeek Harness SDK runtime method: ${method}`)
     }
@@ -224,16 +284,40 @@ export class HarnessSdkJsonRpcServer {
     // rows in the host plane, so this agent reads them from the global layer. A
     // deployment that configures a roster has to join one here first
     // (@deepseek-ai/dsh-agent-presets README, "Composing a child agent").
-    const handle = await this.ctx.agents.create({
-      sessionId: SessionId(sessionId),
-      meta: { cwd: this.cwd },
-      agentOptions: {
-        provider: this.provider,
-        model: this.model,
-        ...this.maxTokens === undefined ? {} : { maxTokens: this.maxTokens },
-      },
-    })
-    const rec: SessionRecord = { handle }
+    const id = SessionId(sessionId)
+    const selection: ModelSelectionRef = {
+      current: { provider: this.provider, model: this.model },
+      assembled: undefined,
+    }
+    const pendingModels = new Map<string, string>()
+    const setup = (agentCtx: Context): void => {
+      installModelSelection(agentCtx, selection)
+      agentCtx.on('agent/inbox/claimed', ({ message }) => {
+        const model = pendingModels.get(String(message.id))
+        if (model === undefined) return
+        pendingModels.delete(String(message.id))
+        selection.current = { provider: this.provider, model }
+      })
+      agentCtx.on('agent/inbox/discarded', ({ message }) => {
+        pendingModels.delete(String(message.id))
+      })
+    }
+    const agentOptions = {
+      provider: this.provider,
+      model: this.model,
+      ...this.maxTokens === undefined ? {} : { maxTokens: this.maxTokens },
+    }
+    const persistence = this.ctx.get('sessionPersistence')
+    const stored = persistence === undefined
+      ? undefined
+      : (await persistence.list()).find(header => header.id === id)
+    if (stored?.cwd !== undefined && resolve(stored.cwd) !== this.cwd) {
+      throw new Error(`persisted session "${sessionId}" belongs to another workspace: ${stored.cwd}`)
+    }
+    const handle = stored === undefined
+      ? await this.ctx.agents.create({ sessionId: id, meta: { cwd: this.cwd }, agentOptions, setup })
+      : await this.ctx.agents.resume({ resumeSessionId: id, agentOptions, setup })
+    const rec: SessionRecord = { handle, selection, pendingModels }
     this.sessions.set(sessionId, rec)
     return rec
   }

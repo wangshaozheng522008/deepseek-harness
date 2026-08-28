@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-08-28-vscode-conversation-switcher.md
+2026-08-28-vscode-conversation-switcher.md: 3257e217238888c336f9757c3daac13dd2e52170
+2026-08-28-vscode-conversation-switcher.zh.md: 9c3322cccadd2dea8c499add3fa458acfc19efe6

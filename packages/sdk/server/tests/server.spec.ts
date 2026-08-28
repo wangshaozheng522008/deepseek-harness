@@ -59,6 +59,40 @@ async function mockCompletionServer(): Promise<{ url: string; requests: unknown[
   return { url: `http://127.0.0.1:${address.port}`, requests, headers }
 }
 
+async function controlledCompletionServer(): Promise<{
+  url: string
+  requests: unknown[]
+  release(index: number): void
+}> {
+  const requests: unknown[] = []
+  const responses: ServerResponse[] = []
+  const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    let body = ''
+    request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8') })
+    request.on('end', () => {
+      requests.push(JSON.parse(body))
+      responses.push(response)
+    })
+  })
+  servers.push(server)
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('no port')
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    requests,
+    release(index) {
+      const response = responses[index]
+      if (response === undefined) throw new Error(`response ${index} is not pending`)
+      response.writeHead(200, { 'content-type': 'text/event-stream' })
+      response.write('data: {"choices":[{"delta":{"role":"assistant","content":"done"}}]}\n\n')
+      response.write('data: {"choices":[{"delta":{"content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}\n\n')
+      response.write('data: [DONE]\n\n')
+      response.end()
+    },
+  }
+}
+
 async function makeHarness(storageDir: string) {
   const ctx = new Context()
   await ctx.plugin(agentCore, { workspaceContext: false })
@@ -109,6 +143,54 @@ async function settleSubagent(
 }
 
 describe('HarnessSdkJsonRpcServer', () => {
+  it('keeps one model across every step of a turn and switches on the next prompt', { timeout: 15_000 }, async () => {
+    const storageDir = await mkdtemp(join(tmpdir(), 'dsh-jsonrpc-model-'))
+    const llmServer = await controlledCompletionServer()
+    vi.stubEnv('DEEPSEEK_API_KEY', 'test-key')
+    vi.stubEnv('DEEPSEEK_BASE_URL', llmServer.url)
+    const ctx = await makeHarness(storageDir)
+    try {
+      const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
+      await server.initialize({
+        cwd: storageDir,
+        provider: 'deepseek-official',
+        model: 'default-model',
+      })
+      await server.prompt({
+        sessionId: 'main',
+        contentBlocks: [{ type: 'text', text: 'first turn' }],
+        model: 'model-a',
+      })
+      await vi.waitFor(() => { expect(llmServer.requests).toHaveLength(1) })
+
+      const agent = ctx.agents.get(SessionId('main'))
+      expect(agent).toBeDefined()
+      agent!.inject(createUserMessage({
+        content: [{ type: 'text', text: 'same turn followup' }],
+        source: { kind: 'user' },
+      }))
+      await server.prompt({
+        sessionId: 'main',
+        contentBlocks: [{ type: 'text', text: 'next turn' }],
+        model: 'model-b',
+      })
+
+      llmServer.release(0)
+      await vi.waitFor(() => { expect(llmServer.requests).toHaveLength(2) })
+      llmServer.release(1)
+      await vi.waitFor(() => { expect(llmServer.requests).toHaveLength(3) })
+      llmServer.release(2)
+      await agent!.whenIdle()
+
+      expect(llmServer.requests.map(request => (request as { model: string }).model))
+        .toEqual(['model-a', 'model-a', 'model-b'])
+      await server.shutdown()
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(storageDir, { recursive: true, force: true })
+    }
+  })
+
   it('creates a harness agent and calls the configured OpenAI-compatible endpoint', { timeout: 15_000 }, async () => {
     const storageDir = await mkdtemp(join(tmpdir(), 'dsh-jsonrpc-'))
     const llmServer = await mockCompletionServer()
@@ -207,6 +289,48 @@ describe('HarnessSdkJsonRpcServer', () => {
     await server.shutdown()
     expect(mainHandle.dispose).toHaveBeenCalledOnce()
     expect(otherHandle.dispose).toHaveBeenCalledOnce()
+  })
+
+  it('reads cold history, resumes persisted sessions, and cancels with the queue preserved', async () => {
+    const sessionId = SessionId('persisted')
+    const events = [{ type: 'turn/end', seq: 0, time: 1, data: { reason: { kind: 'completed' } } }]
+    const cancel = vi.fn()
+    const followup = vi.fn()
+    const agent = {
+      id: sessionId,
+      session: { events },
+      cancel,
+      followup,
+    } as unknown as Agent
+    const handle = { agent, dispose: vi.fn(() => Promise.resolve()) }
+    const resume = vi.fn(async () => handle)
+    const create = vi.fn(async () => handle)
+    const persistence = {
+      list: vi.fn(async () => [{ id: sessionId, cwd: process.cwd() }]),
+      inspect: vi.fn(async () => ({ meta: { id: sessionId, cwd: process.cwd() }, events })),
+    }
+    const ctx = {
+      on: vi.fn(() => () => undefined),
+      agents: { create, resume, get: () => agent },
+      get: (name: string) => {
+        if (name === 'llm') return { listProviders: () => [{ id: 'mock', name: 'Mock' }] }
+        if (name === 'sessionPersistence') return persistence
+        return undefined
+      },
+    } as unknown as Context
+    const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport())
+    await server.initialize({ cwd: process.cwd(), provider: 'mock', model: 'model' })
+
+    await expect(server.history({ sessionId })).resolves.toEqual({ events })
+    expect(resume).not.toHaveBeenCalled()
+
+    await server.prompt({ sessionId, contentBlocks: [{ type: 'text', text: 'continue' }] })
+    expect(resume).toHaveBeenCalledWith(expect.objectContaining({ resumeSessionId: sessionId }))
+    expect(create).not.toHaveBeenCalled()
+
+    expect(server.cancel({ sessionId })).toEqual({ accepted: true })
+    expect(cancel).toHaveBeenCalledWith({ kind: 'user' }, { keepInbox: true })
+    await server.shutdown()
   })
 
   it('rejects a prompt for a session whose agent was disposed outside the server', async () => {
@@ -910,7 +1034,9 @@ describe('HarnessSdkJsonRpcServer', () => {
     const ctx = {
       on: vi.fn(() => () => undefined),
       agents: { create, get: () => undefined },
-      get: () => ({ listProviders: () => [{ id: 'mock', name: 'Mock' }] }),
+      get: (name: string) => name === 'llm'
+        ? { listProviders: () => [{ id: 'mock', name: 'Mock' }] }
+        : undefined,
     } as unknown as Context
     const server = new HarnessSdkJsonRpcServer(ctx, new FakeTransport()) as unknown as {
       initialize(params: { cwd: string; provider: string; model: string; maxTokens?: number }): Promise<unknown>

@@ -97,9 +97,8 @@ export class ApprovalBridge {
   /**
    * Handle one `userQuestion/ask` request from the server.
    *
-   * MVP supports single-question, single-select prompts via InputBox. A
-   * multi-question or multi-select request falls back to the first question
-   * with free-text input (the answer is encoded as a custom value).
+  * Questions are presented in order. Choice questions use QuickPick and
+  * honor multi-select; questions without choices use free-text input.
    * @param params - the wire params (questions, optional sessionId).
    * @returns the structured answer; throws on cancellation (the server maps
    * the rejection to its fail-closed path).
@@ -114,26 +113,39 @@ export class ApprovalBridge {
       multiSelect?: boolean
     }>
   }): Promise<{ answer: { answers: Array<{ id: string; selected: string[]; custom?: string }> } }> {
-    const question = params.questions[0]
-    if (question === undefined) throw new Error('no questions in userQuestion/ask')
-    if (question.options !== undefined && question.options.length > 0) {
-      const pick = await vscode.window.showQuickPick(
-        question.options.map(option => ({ label: option.label, description: option.description })),
-        {
-          title: question.question,
-          placeHolder: question.detail,
-          ignoreFocusOut: true,
-        },
-      )
-      if (pick === undefined) throw new Error('user cancelled the question')
-      return { answer: { answers: [{ id: question.id, selected: [pick.label] }] } }
+    if (params.questions.length === 0) throw new Error('no questions in userQuestion/ask')
+    const answers: Array<{ id: string; selected: string[]; custom?: string }> = []
+    for (const question of params.questions) {
+      if (question.options !== undefined && question.options.length > 0) {
+        const items = question.options.map(option => ({ label: option.label, description: option.description }))
+        if (question.multiSelect === true) {
+          const picks = await vscode.window.showQuickPick(items, {
+            title: question.question,
+            placeHolder: question.detail,
+            ignoreFocusOut: true,
+            canPickMany: true,
+          })
+          if (picks === undefined) throw new Error('user cancelled the question')
+          answers.push({ id: question.id, selected: picks.map(pick => pick.label) })
+        } else {
+          const pick = await vscode.window.showQuickPick(items, {
+            title: question.question,
+            placeHolder: question.detail,
+            ignoreFocusOut: true,
+          })
+          if (pick === undefined) throw new Error('user cancelled the question')
+          answers.push({ id: question.id, selected: [pick.label] })
+        }
+        continue
+      }
+      const input = await vscode.window.showInputBox({
+        prompt: question.question,
+        ...(question.detail !== undefined ? { placeHolder: question.detail } : {}),
+        ignoreFocusOut: true,
+      })
+      if (input === undefined) throw new Error('user cancelled the question')
+      answers.push({ id: question.id, selected: [], custom: input })
     }
-    const input = await vscode.window.showInputBox({
-      prompt: question.question,
-      ...(question.detail !== undefined ? { value: question.detail } : {}),
-      ignoreFocusOut: true,
-    })
-    if (input === undefined) throw new Error('user cancelled the question')
-    return { answer: { answers: [{ id: question.id, selected: [], custom: input }] } }
+    return { answer: { answers } }
   }
 }

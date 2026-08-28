@@ -1,10 +1,16 @@
 {
   "name": "dsh-vscode",
   "displayName": "DeepSeek Harness",
-  "description": "Interact with DeepSeek Harness (dsh) agents, sessions, and approvals directly from VSCode.",
-  "version": "0.1.0-rc.7",
+  "description": "在 VS Code 中使用 DeepSeek 智能编程助手分析代码、修改文件并完成开发任务。",
+  "version": "0.1.0-rc.11",
   "license": "MIT",
+  "icon": "media/extension-icon.png",
   "publisher": "deepseek-ai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "apps/vscode"
+  },
   "engines": {
     "vscode": "^1.90.0"
   },
@@ -12,23 +18,13 @@
     "Other"
   ],
   "main": "./dist/extension.js",
-  "activationEvents": [
-    "onView:dsh.chatView",
-    "onCommand:dsh.newSession",
-    "onCommand:dsh.sendMessage",
-    "onCommand:dsh.listSessions",
-    "onCommand:dsh.restoreSession",
-    "onCommand:dsh.approveTool",
-    "onCommand:dsh.denyTool",
-    "onCommand:dsh.injectContext"
-  ],
   "contributes": {
     "viewsContainers": {
       "activitybar": [
         {
           "id": "dsh-sidebar",
           "title": "DeepSeek Harness",
-          "icon": "media/icon.svg"
+          "icon": "media/activity-icon.png"
         }
       ]
     },
@@ -69,6 +65,11 @@
         "category": "DeepSeek Harness"
       },
       {
+        "command": "dsh.deleteSession",
+        "title": "Delete Current Conversation",
+        "category": "DeepSeek Harness"
+      },
+      {
         "command": "dsh.approveTool",
         "title": "Approve Tool",
         "category": "DeepSeek Harness"
@@ -79,8 +80,24 @@
         "category": "DeepSeek Harness"
       },
       {
+        "command": "dsh.stop",
+        "title": "Stop Current Turn",
+        "category": "DeepSeek Harness",
+        "enablement": "dsh.running"
+      },
+      {
         "command": "dsh.injectContext",
         "title": "Inject Workspace Context",
+        "category": "DeepSeek Harness"
+      },
+      {
+        "command": "dsh.listEnabledPlugins",
+        "title": "List Enabled Plugins",
+        "category": "DeepSeek Harness"
+      },
+      {
+        "command": "dsh.setApiKey",
+        "title": "Set API Key",
         "category": "DeepSeek Harness"
       }
     ],
@@ -96,7 +113,16 @@
           "command": "dsh.restoreSession"
         },
         {
+          "command": "dsh.deleteSession"
+        },
+        {
           "command": "dsh.injectContext"
+        },
+        {
+          "command": "dsh.listEnabledPlugins"
+        },
+        {
+          "command": "dsh.setApiKey"
         }
       ],
       "view/title": [
@@ -134,13 +160,12 @@
         },
         "dsh.model": {
           "type": "string",
+          "enum": [
+            "deepseek-v4-flash",
+            "deepseek-v4-pro"
+          ],
           "default": "deepseek-v4-flash",
-          "description": "Model for SDK-created agents."
-        },
-        "dsh.apiKey": {
-          "type": "string",
-          "default": "",
-          "description": "DeepSeek API key. When set, overrides the dsh.apiKeyEnv environment variable and is passed to the runtime subprocess as DEEPSEEK_API_KEY."
+          "description": "Model for the next turn. A running turn keeps its original model."
         },
         "dsh.thinking": {
           "type": "string",
@@ -154,8 +179,9 @@
         "dsh.reasoningEffort": {
           "type": "string",
           "enum": [
+            "off",
             "low",
-            "medium",
+            "high",
             "max"
           ],
           "default": "max",
@@ -178,7 +204,7 @@
     "build": "tsc -p tsconfig.json",
     "watch": "tsc -p tsconfig.json --watch",
     "pack:runtime": "node scripts/pack-runtime.mjs",
-    "package": "npm run build && npm run pack:runtime && vsce package --no-yarn --no-dependencies"
+    "package": "npm run build && npm run pack:runtime && vsce package --readme-path README.zh.md --no-yarn --no-dependencies --skip-license"
   },
   "dependencies": {
     "@deepseek-ai/dsh-sdk-client": "workspace:^"
@@ -186,7 +212,7 @@
   "devDependencies": {
     "@types/node": "^22.19.0",
     "@types/vscode": "^1.90.0",
-    "typescript": "^6.0.3",
-    "@vscode/vsce": "^3.0.0"
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^6.0.3"
   }
 }

@@ -2,16 +2,17 @@
  * List and restore persisted sessions from the workspace's session root.
  * The dsh session-persistence-jsonl backend stores each session under
  * `<root>/<cwd>/<id>/session.jsonl.zstd`; this module reads the directory and
- * surfaces session ids in a QuickPick. Restoring sets the id on the
- * {@link HarnessManager}; the server lazy-loads the log on the next prompt.
+ * surfaces session ids in a QuickPick. The host reads history for display,
+ * while the server resumes the persisted agent on its next prompt.
  * @module dsh-vscode/sessionStore
  */
 
 import * as path from 'node:path'
 import * as vscode from 'vscode'
 import { glob } from 'node:fs/promises'
+import { sessionIdFromTranscriptPath } from './sessionPaths'
 
-interface SessionEntry {
+export interface SessionEntry {
   /** The session id (directory name). */
   id: string
   /** Absolute path to the session directory. */
@@ -42,11 +43,13 @@ export async function listSessions(): Promise<SessionEntry[]> {
   if (root === undefined) return []
   const entries: SessionEntry[] = []
   try {
-    for await (const entry of glob('*/', { cwd: root })) {
-      const dir = path.join(root, entry.replace(/\/$/, ''))
+    for await (const entry of glob(['*/*/session.jsonl', '*/*/session.jsonl.zstd'], { cwd: root })) {
+      const dir = path.dirname(path.join(root, entry))
+      const id = sessionIdFromTranscriptPath(entry)
+      if (id === undefined) continue
       try {
-        const stat = await vscode.workspace.fs.stat(vscode.Uri.file(dir))
-        entries.push({ id: path.basename(dir), dir, mtime: stat.mtime })
+        const stat = await vscode.workspace.fs.stat(vscode.Uri.file(path.join(root, entry)))
+        entries.push({ id, dir, mtime: stat.mtime })
       } catch {
         // Skip unreadable entries.
       }
@@ -56,6 +59,23 @@ export async function listSessions(): Promise<SessionEntry[]> {
   }
   entries.sort((a, b) => b.mtime - a.mtime)
   return entries
+}
+
+/**
+ * Delete one persisted session directory resolved from the backend index.
+ * @param sessionId - exact decoded session identity to delete.
+ * @returns true when a matching persisted session was removed.
+ */
+export async function deleteSession(sessionId: string): Promise<boolean> {
+  const session = (await listSessions()).find(entry => entry.id === sessionId)
+  if (session === undefined) return false
+  const uri = vscode.Uri.file(session.dir)
+  try {
+    await vscode.workspace.fs.delete(uri, { recursive: true, useTrash: true })
+  } catch {
+    await vscode.workspace.fs.delete(uri, { recursive: true })
+  }
+  return true
 }
 
 /**
