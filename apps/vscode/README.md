@@ -8,8 +8,10 @@ DeepSeek Harness is an intelligent coding assistant built into VS Code. Ask ques
 
 - Understand the current project, locate problems, and get actionable solutions
 - Edit code and run commands, with confirmation before sensitive operations
+- Answer the model's clarifying questions directly inside the conversation
 - Keep multiple independent conversations and switch, restore, or delete them
 - Inspect reasoning, context usage, input/output tokens, and cache hit rate
+- Read responses as rendered Markdown with headings, lists, tables, links, images, and code blocks
 - Choose a model and reasoning level for each task, and stop work at any time
 - Use built-in file, terminal, search, planning, todo, and subtask capabilities
 
@@ -28,7 +30,7 @@ The conversation selector lists your existing sessions. Click **+** to start a n
 
 While a task is running, the send button becomes a stop button. Switching, creating, and deleting conversations is paused until the task stops, protecting work already in progress.
 
-Reasoning starts collapsed; click **Thinking** to inspect it. The status row shows current context usage, input and output tokens for the turn, and cache hit rate.
+Reasoning starts collapsed; click **Thinking** to inspect it. The status row shows current context usage, cumulative input and output tokens for the session, and the session-wide cache hit rate.
 
 ## Models and Reasoning
 

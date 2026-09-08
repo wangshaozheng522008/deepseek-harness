@@ -67,6 +67,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private getHtml(webview: vscode.Webview): string {
     const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'chat.js'))
     const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'chat.css'))
+    const markedUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'vendor', 'marked.umd.js'))
+    const purifyUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'vendor', 'purify.min.js'))
     const config = vscode.workspace.getConfiguration('dsh')
     const model = config.get<string>('model') ?? 'deepseek-v4-flash'
     const reasoning = normalizeReasoningSettings(
@@ -82,7 +84,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} https: data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="stylesheet" href="${styleUri.toString()}?v=${cacheBust}" />
   <title>DeepSeek Harness</title>
@@ -96,15 +98,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     <button id="delete-session" class="icon-button" type="button" title="Delete conversation" aria-label="Delete conversation" disabled>&#128465;</button>
   </div>
   <div class="metrics-bar" aria-label="Conversation usage">
-    <div class="metric" title="Latest prompt tokens divided by the model context window">
+    <div class="metric" title="Current session context tokens divided by the model context window">
       <span class="metric-label">Context</span>
       <div class="metric-content"><strong id="context-usage">--</strong><span id="context-detail">-- / --</span></div>
     </div>
-    <div class="metric" title="Provider-reported input and output tokens used in this turn">
-      <span class="metric-label">This turn</span>
-      <div class="metric-content token-split"><span>In <strong id="turn-input-tokens">--</strong></span><span>Out <strong id="turn-output-tokens">--</strong></span></div>
+    <div class="metric" title="Provider-reported input and output tokens used in this session">
+      <span class="metric-label">Session</span>
+      <div class="metric-content token-split"><span>In <strong id="session-input-tokens">--</strong></span><span>Out <strong id="session-output-tokens">--</strong></span></div>
     </div>
-    <div class="metric" title="Cache-read tokens divided by all prompt tokens in this turn">
+    <div class="metric" title="Cache-read tokens divided by all prompt tokens in this session">
       <span class="metric-label">Cache hit</span>
       <div class="metric-content"><strong id="cache-hit">--</strong></div>
     </div>
@@ -151,6 +153,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       <p id="plugin-incomplete" class="plugin-incomplete" hidden>Only active plugins are available because this runtime does not expose its configured plugin list.</p>
     </section>
   </div>
+  <script nonce="${nonce}" src="${purifyUri.toString()}?v=${cacheBust}"></script>
+  <script nonce="${nonce}" src="${markedUri.toString()}?v=${cacheBust}"></script>
   <script nonce="${nonce}" src="${scriptUri.toString()}?v=${cacheBust}"></script>
 </body>
 </html>`

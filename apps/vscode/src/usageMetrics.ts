@@ -1,14 +1,14 @@
-/** Token telemetry rendered for one conversation. */
+/** Session-wide token telemetry rendered for one conversation. */
 export interface UsageMetrics {
   /** Prompt tokens reported for the latest model request. */
   contextTokens?: number
   /** Advertised maximum combined context for the active model route. */
   contextWindow?: number
-  /** Provider-reported uncached input plus cache reads and writes in the latest turn. */
-  turnInputTokens: number
-  /** Provider-reported output tokens in the latest turn. */
-  turnOutputTokens: number
-  /** Cache-read share of the latest turn's prompt tokens, from 0 to 1. */
+  /** Provider-reported uncached input plus cache reads and writes in the session. */
+  sessionInputTokens: number
+  /** Provider-reported output tokens in the session. */
+  sessionOutputTokens: number
+  /** Cache-read share of all prompt tokens in the session, from 0 to 1. */
   cacheHitRate?: number
 }
 
@@ -38,7 +38,6 @@ const readUsage = (value: unknown): TokenUsage | undefined => {
 
 /** Fold live or historical session events into status-bar token metrics. */
 export class UsageMetricsTracker {
-  private currentTurn: number | undefined
   private contextTokens: number | undefined
   private contextWindow: number | undefined
   private readonly stepUsage = new Map<string, TokenUsage>()
@@ -54,8 +53,6 @@ export class UsageMetricsTracker {
       ? event.data as Record<string, unknown>
       : undefined
     if (type === 'turn/start') {
-      this.currentTurn = readNonnegative(data?.turn)
-      this.stepUsage.clear()
       return this.view()
     }
     if (type === 'request/context') {
@@ -77,10 +74,6 @@ export class UsageMetricsTracker {
     }
     if (usage === undefined) return undefined
     this.contextTokens = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
-    if (this.currentTurn !== turn) {
-      this.currentTurn = turn
-      this.stepUsage.clear()
-    }
     this.stepUsage.set(`${turn}/${step}`, usage)
     return this.view()
   }
@@ -101,8 +94,8 @@ export class UsageMetricsTracker {
     return {
       ...(this.contextTokens === undefined ? {} : { contextTokens: this.contextTokens }),
       ...(this.contextWindow === undefined ? {} : { contextWindow: this.contextWindow }),
-      turnInputTokens: promptTokens,
-      turnOutputTokens: outputTokens,
+      sessionInputTokens: promptTokens,
+      sessionOutputTokens: outputTokens,
       ...(promptTokens === 0 ? {} : { cacheHitRate: cacheReadTokens / promptTokens }),
     }
   }

@@ -201,13 +201,15 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node scripts/copy-webview-vendor.mjs && tsc -p tsconfig.json",
     "watch": "tsc -p tsconfig.json --watch",
     "pack:runtime": "node scripts/pack-runtime.mjs",
     "package": "npm run build && npm run pack:runtime && vsce package --readme-path README.zh.md --no-yarn --no-dependencies --skip-license"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-sdk-client": "workspace:^"
+    "@deepseek-ai/dsh-sdk-client": "workspace:^",
+    "dompurify": "3.4.11",
+    "marked": "16.4.2"
   },
   "devDependencies": {
     "@types/node": "^22.19.0",

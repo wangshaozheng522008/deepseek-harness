@@ -17,6 +17,8 @@ export interface ChatMessage {
   reasoningStatus?: 'thinking' | 'completed'
   /** Pending approval, when the assistant turn is blocked on a tool decision. */
   pendingApproval?: PendingApproval
+  /** Interactive question asked by the model. */
+  userQuestion?: UserQuestion
 }
 
 /** A tool-call decision surfaced by the server for the human to resolve. */
@@ -29,6 +31,26 @@ export interface PendingApproval {
   reason?: string
   /** Optional tool call id. */
   callId?: string
+}
+
+/** One model question rendered and answered inside the conversation. */
+export interface UserQuestion {
+  /** Unique UI request id used to match the answer. */
+  id: string
+  /** Question id expected by the runtime protocol. */
+  questionId: string
+  /** Main question text. */
+  question: string
+  /** Optional short category shown above the question. */
+  header?: string
+  /** Optional supporting detail. */
+  detail?: string
+  /** Selectable answers; absence means free-text input. */
+  options?: Array<{ label: string; description?: string }>
+  /** Whether more than one option can be selected. */
+  multiSelect: boolean
+  /** Completed answer retained when the conversation is rerendered. */
+  answer?: { selected: string[]; custom?: string }
 }
 
 /** One conversation shown in the sidebar session switcher. */
@@ -55,6 +77,7 @@ export type ExtensionToWebviewMessage =
   | { type: 'appendMessage'; message: ChatMessage }
   | { type: 'updateMessage'; id: string; text: string; reasoningStatus?: 'thinking' | 'completed'; pendingApproval?: PendingApproval }
   | { type: 'approvalResolved'; id: string }
+  | { type: 'userQuestionResolved'; id: string; selected: string[]; custom?: string }
   | { type: 'showUsageMetrics'; metrics: UsageMetrics }
   | { type: 'showPlugins'; plugins: PluginStatus[]; complete: boolean }
   | { type: 'setSessions'; sessions: SessionSummary[]; activeSessionId?: string }
@@ -72,6 +95,8 @@ export type WebviewToExtensionMessage =
   | { type: 'sendMessage'; text: string }
   | { type: 'approve'; id: string }
   | { type: 'deny'; id: string }
+  | { type: 'answerQuestion'; id: string; selected: string[]; custom?: string }
+  | { type: 'openExternal'; href: string }
   | { type: 'stop' }
   | { type: 'newSession' }
   | { type: 'switchSession'; sessionId: string }

@@ -26,8 +26,8 @@ beforeAll(async () => {
     <button id="delete-session"></button>
     <span id="context-usage"></span>
     <span id="context-detail"></span>
-    <span id="turn-input-tokens"></span>
-    <span id="turn-output-tokens"></span>
+    <span id="session-input-tokens"></span>
+    <span id="session-output-tokens"></span>
     <span id="cache-hit"></span>
     <div id="plugin-dialog" hidden>
       <div id="plugin-list"></div>
@@ -36,7 +36,15 @@ beforeAll(async () => {
       <button id="plugin-close"></button>
     </div>
   `
-  Object.assign(globalThis, { acquireVsCodeApi: () => ({ postMessage }) })
+  const [{ marked }, { default: createDOMPurify }] = await Promise.all([
+    import('marked'),
+    import('dompurify'),
+  ])
+  Object.assign(globalThis, {
+    acquireVsCodeApi: () => ({ postMessage }),
+    DOMPurify: createDOMPurify(window),
+    marked,
+  })
   await import('../media/chat.js')
 })
 
@@ -46,6 +54,48 @@ beforeEach(() => {
 })
 
 describe('chat stream rendering', () => {
+  it('renders assistant Markdown and sanitizes unsafe HTML', () => {
+    window.dispatchEvent(new MessageEvent('message', {
+      data: {
+        type: 'appendMessage',
+        message: {
+          id: 'markdown-1',
+          role: 'assistant',
+          text: [
+            '## Cache report',
+            '',
+            '- **Redis** hit rate',
+            '',
+            '| Layer | Hit |',
+            '| --- | ---: |',
+            '| Redis | 80% |',
+            '',
+            '```js',
+            'const safe = true',
+            '```',
+            '',
+            '[Details](https://example.com/report)',
+            '',
+            '<img src="x" onerror="globalThis.compromised = true">',
+            '<script>globalThis.compromised = true</script>',
+          ].join('\n'),
+        },
+      },
+    }))
+
+    const message = document.querySelector<HTMLElement>('[data-id="markdown-1"]')!
+    expect(message.querySelector('h2')?.textContent).toBe('Cache report')
+    expect(message.querySelector('strong')?.textContent).toBe('Redis')
+    expect(message.querySelector('table')).not.toBeNull()
+    expect(message.querySelector('pre code')?.textContent).toContain('const safe = true')
+    const link = message.querySelector<HTMLAnchorElement>('a')!
+    link.click()
+    expect(postMessage).toHaveBeenCalledWith({ type: 'openExternal', href: 'https://example.com/report' })
+    expect(message.querySelector('script')).toBeNull()
+    expect(message.querySelector('img')?.hasAttribute('onerror')).toBe(false)
+    expect((globalThis as { compromised?: boolean }).compromised).toBeUndefined()
+  })
+
   it('updates an existing assistant placeholder', () => {
     window.dispatchEvent(new MessageEvent('message', {
       data: { type: 'appendMessage', message: { id: 'assistant-1', role: 'assistant', text: '' } },
@@ -54,20 +104,181 @@ describe('chat stream rendering', () => {
       data: { type: 'updateMessage', id: 'assistant-1', text: 'done' },
     }))
 
-    expect(document.querySelector('[data-id="assistant-1"]')?.textContent).toBe('done')
+    expect(document.querySelector('[data-id="assistant-1"]')?.textContent?.trim()).toBe('done')
   })
 
   it('renders conversation usage metrics', () => {
     window.dispatchEvent(new MessageEvent('message', { data: {
       type: 'showUsageMetrics',
-      metrics: { contextTokens: 32_000, contextWindow: 128_000, turnInputTokens: 32_000, turnOutputTokens: 2_500, cacheHitRate: 0.625 },
+      metrics: {
+        contextTokens: 32_000,
+        contextWindow: 128_000,
+        sessionInputTokens: 32_000,
+        sessionOutputTokens: 2_500,
+        cacheHitRate: 0.625,
+      },
     } }))
 
     expect(document.querySelector('#context-usage')?.textContent).toBe('25.0%')
     expect(document.querySelector('#context-detail')?.textContent).toBe('32K / 128K')
-    expect(document.querySelector('#turn-input-tokens')?.textContent).toBe('32K')
-    expect(document.querySelector('#turn-output-tokens')?.textContent).toBe('2.5K')
+    expect(document.querySelector('#session-input-tokens')?.textContent).toBe('32K')
+    expect(document.querySelector('#session-output-tokens')?.textContent).toBe('2.5K')
     expect(document.querySelector('#cache-hit')?.textContent).toBe('62.5%')
+  })
+
+  it('answers a single-choice model question inside the conversation', () => {
+    window.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'appendMessage',
+      message: { id: 'thinking-question-1', role: 'reasoning', text: 'Thinking', reasoningStatus: 'completed' },
+    } }))
+    window.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'appendMessage',
+      message: { id: 'answer-after-question-1', role: 'assistant', text: 'Waiting for your answer' },
+    } }))
+    window.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'appendMessage',
+      message: {
+        id: 'question-message-1',
+        role: 'assistant',
+        text: '',
+        userQuestion: {
+          id: 'question-1',
+          questionId: 'cache-kind',
+          header: 'Cache scope',
+          question: 'Which cache is affected?',
+          options: [
+            { label: 'Application cache', description: 'Redis or local cache' },
+            { label: 'CDN cache' },
+          ],
+          multiSelect: false,
+        },
+      },
+    } }))
+
+    const options = document.querySelectorAll<HTMLButtonElement>('.question-option')
+    expect(document.querySelector('.question-header')?.textContent).toBe('Cache scope')
+    expect(document.querySelector('.question-title')?.textContent).toBe('Which cache is affected?')
+    expect(options[0]?.textContent).toContain('Redis or local cache')
+    expect([...document.querySelectorAll<HTMLElement>('.message')].map(message => message.dataset.id)).toEqual([
+      'thinking-question-1',
+      'question-message-1',
+      'answer-after-question-1',
+    ])
+    options[0]?.click()
+
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'answerQuestion',
+      id: 'question-1',
+      selected: ['Application cache'],
+    })
+    expect(options[0]?.disabled).toBe(true)
+
+    window.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'userQuestionResolved',
+      id: 'question-1',
+      selected: ['Application cache'],
+    } }))
+    const card = document.querySelector<HTMLElement>('.question-card')!
+    const summary = document.querySelector<HTMLButtonElement>('.question-summary')!
+    expect(card.classList.contains('collapsed')).toBe(true)
+    expect(summary.hidden).toBe(false)
+    expect(summary.getAttribute('aria-expanded')).toBe('false')
+    expect(summary.textContent).toContain('Application cache')
+    expect(document.querySelector('.question-answer')?.textContent).toBe('Application cache')
+
+    summary.click()
+    expect(card.classList.contains('collapsed')).toBe(false)
+    expect(summary.getAttribute('aria-expanded')).toBe('true')
+    summary.click()
+    expect(card.classList.contains('collapsed')).toBe(true)
+  })
+
+  it('submits multiple selected answers from the conversation', () => {
+    window.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'appendMessage',
+      message: {
+        id: 'question-message-2',
+        role: 'assistant',
+        text: '',
+        userQuestion: {
+          id: 'question-2',
+          questionId: 'layers',
+          question: 'Select layers',
+          options: [{ label: 'Memory' }, { label: 'Disk' }],
+          multiSelect: true,
+        },
+      },
+    } }))
+
+    const options = document.querySelectorAll<HTMLButtonElement>('.question-option')
+    options[0]?.click()
+    options[1]?.click()
+    document.querySelector<HTMLButtonElement>('.question-submit')?.click()
+
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'answerQuestion',
+      id: 'question-2',
+      selected: ['Memory', 'Disk'],
+    })
+  })
+
+  it('submits a custom answer for an option question', () => {
+    window.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'appendMessage',
+      message: {
+        id: 'question-message-custom',
+        role: 'assistant',
+        text: '',
+        userQuestion: {
+          id: 'question-custom',
+          questionId: 'cache-kind',
+          question: 'Which cache is affected?',
+          options: [{ label: 'Application cache' }, { label: 'CDN cache' }],
+          multiSelect: false,
+        },
+      },
+    } }))
+
+    const input = document.querySelector<HTMLInputElement>('.question-custom-input')!
+    input.value = 'Browser cache'
+    input.dispatchEvent(new Event('input'))
+    document.querySelector<HTMLButtonElement>('.question-submit')?.click()
+
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'answerQuestion',
+      id: 'question-custom',
+      selected: [],
+      custom: 'Browser cache',
+    })
+  })
+
+  it('submits a free-text answer from the conversation', () => {
+    window.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'appendMessage',
+      message: {
+        id: 'question-message-3',
+        role: 'assistant',
+        text: '',
+        userQuestion: {
+          id: 'question-3',
+          questionId: 'details',
+          question: 'Describe the scenario',
+          multiSelect: false,
+        },
+      },
+    } }))
+
+    const input = document.querySelector<HTMLTextAreaElement>('.question-input')!
+    input.value = 'Cache misses after deployment'
+    input.dispatchEvent(new Event('input'))
+    document.querySelector<HTMLButtonElement>('.question-submit')?.click()
+
+    expect(postMessage).toHaveBeenCalledWith({
+      type: 'answerQuestion',
+      id: 'question-3',
+      selected: [],
+      custom: 'Cache misses after deployment',
+    })
   })
 
   it('posts model and combined reasoning mode changes from one menu', () => {
@@ -92,7 +303,7 @@ describe('chat stream rendering', () => {
       data: { type: 'updateMessage', id: 'assistant-2', text: 'early chunk' },
     }))
 
-    expect(document.querySelector('[data-id="assistant-2"]')?.textContent).toBe('early chunk')
+    expect(document.querySelector('[data-id="assistant-2"]')?.textContent?.trim()).toBe('early chunk')
   })
 
   it('keeps Thinking collapsed until the user opens it', () => {
@@ -165,7 +376,7 @@ describe('chat stream rendering', () => {
 
     const select = document.querySelector<HTMLSelectElement>('#session-select')!
     expect(select.value).toBe('session-a')
-    expect(document.querySelector('[data-id="message-a"]')?.textContent).toBe('first window')
+    expect(document.querySelector('[data-id="message-a"]')?.textContent?.trim()).toBe('first window')
     select.value = 'session-b'
     select.dispatchEvent(new Event('change'))
     expect(postMessage).toHaveBeenCalledWith({ type: 'switchSession', sessionId: 'session-b' })

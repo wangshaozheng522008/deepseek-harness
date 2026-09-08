@@ -1,13 +1,19 @@
 /**
  * Resolve `approval/ask` and `userQuestion/ask` requests forwarded by the dsh
- * SDK server using VSCode-native UI (QuickPick / InputBox). Each handler
- * returns the wire result shape; the server's approval listener normalizes a
+ * SDK server using controls rendered in the chat view. Each handler returns
+ * the wire result shape; the server's approval listener normalizes a
  * thrown error to the fail-closed `'unavailable'`.
  * @module dsh-vscode/approvalBridge
  */
 
 import * as vscode from 'vscode'
-import type { ChatMessage, PendingApproval } from './types'
+import type { ChatMessage, PendingApproval, UserQuestion } from './types'
+
+type UserQuestionAnswer = { selected: string[]; custom?: string }
+type PendingUserQuestion = {
+  question: UserQuestion
+  resolve: (answer: UserQuestionAnswer) => void
+}
 
 /**
  * Handler for approval requests originating from the SDK server.
@@ -19,20 +25,25 @@ import type { ChatMessage, PendingApproval } from './types'
 export class ApprovalBridge {
   private readonly onApprovalShown: (message: ChatMessage) => void
   private readonly onApprovalResolved: (id: string) => void
+  private readonly onUserQuestionResolved: (id: string, answer: UserQuestionAnswer) => void
   private readonly pendingApprovals = new Map<string, (outcome: 'allowed-once' | 'rejected') => void>()
+  private readonly pendingQuestions = new Map<string, PendingUserQuestion>()
 
   /**
    * @param onApprovalShown - called when a new approval is surfaced (so the
    * chat view can render the pending decision alongside the turn).
    * @param onApprovalResolved - called when the human answers (so the chat
    * view can dismiss the pending card).
+  * @param onUserQuestionResolved - called when a model question is answered.
    */
   constructor(
     onApprovalShown: (message: ChatMessage) => void,
     onApprovalResolved: (id: string) => void,
+    onUserQuestionResolved: (id: string, answer: UserQuestionAnswer) => void,
   ) {
     this.onApprovalShown = onApprovalShown
     this.onApprovalResolved = onApprovalResolved
+    this.onUserQuestionResolved = onUserQuestionResolved
   }
 
   /**
@@ -97,8 +108,7 @@ export class ApprovalBridge {
   /**
    * Handle one `userQuestion/ask` request from the server.
    *
-  * Questions are presented in order. Choice questions use QuickPick and
-  * honor multi-select; questions without choices use free-text input.
+  * Questions are presented in order as interactive cards in the chat view.
    * @param params - the wire params (questions, optional sessionId).
    * @returns the structured answer; throws on cancellation (the server maps
    * the rejection to its fail-closed path).
@@ -108,6 +118,7 @@ export class ApprovalBridge {
     questions: Array<{
       id: string
       question: string
+      header?: string
       detail?: string
       options?: Array<{ label: string; description?: string }>
       multiSelect?: boolean
@@ -116,36 +127,40 @@ export class ApprovalBridge {
     if (params.questions.length === 0) throw new Error('no questions in userQuestion/ask')
     const answers: Array<{ id: string; selected: string[]; custom?: string }> = []
     for (const question of params.questions) {
-      if (question.options !== undefined && question.options.length > 0) {
-        const items = question.options.map(option => ({ label: option.label, description: option.description }))
-        if (question.multiSelect === true) {
-          const picks = await vscode.window.showQuickPick(items, {
-            title: question.question,
-            placeHolder: question.detail,
-            ignoreFocusOut: true,
-            canPickMany: true,
-          })
-          if (picks === undefined) throw new Error('user cancelled the question')
-          answers.push({ id: question.id, selected: picks.map(pick => pick.label) })
-        } else {
-          const pick = await vscode.window.showQuickPick(items, {
-            title: question.question,
-            placeHolder: question.detail,
-            ignoreFocusOut: true,
-          })
-          if (pick === undefined) throw new Error('user cancelled the question')
-          answers.push({ id: question.id, selected: [pick.label] })
-        }
-        continue
+      const id = `question-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const userQuestion: UserQuestion = {
+        id,
+        questionId: question.id,
+        question: question.question,
+        ...(question.header === undefined ? {} : { header: question.header }),
+        ...(question.detail === undefined ? {} : { detail: question.detail }),
+        ...(question.options === undefined || question.options.length === 0 ? {} : { options: question.options }),
+        multiSelect: question.multiSelect === true,
       }
-      const input = await vscode.window.showInputBox({
-        prompt: question.question,
-        ...(question.detail !== undefined ? { placeHolder: question.detail } : {}),
-        ignoreFocusOut: true,
+      const answer = await new Promise<UserQuestionAnswer>((resolve) => {
+        this.pendingQuestions.set(id, { question: userQuestion, resolve })
+        this.onApprovalShown({ id, role: 'assistant', text: '', userQuestion })
       })
-      if (input === undefined) throw new Error('user cancelled the question')
-      answers.push({ id: question.id, selected: [], custom: input })
+      answers.push({ id: question.id, ...answer })
     }
     return { answer: { answers } }
+  }
+
+  /** Resolve a model question from the chat view. */
+  resolveUserQuestion(id: string, answer: UserQuestionAnswer): void {
+    const pending = this.pendingQuestions.get(id)
+    if (pending === undefined) return
+    const labels = new Set(pending.question.options?.map(option => option.label) ?? [])
+    const selected = [...new Set(answer.selected)].filter(label => labels.has(label))
+    const custom = answer.custom?.trim()
+    const normalized: UserQuestionAnswer = {
+      selected: pending.question.multiSelect || custom === undefined || custom === '' ? selected : [],
+      ...(custom === undefined || custom === '' ? {} : { custom }),
+    }
+    if (normalized.selected.length === 0 && normalized.custom === undefined) return
+    if (!pending.question.multiSelect && normalized.selected.length > 1) return
+    this.pendingQuestions.delete(id)
+    this.onUserQuestionResolved(id, normalized)
+    pending.resolve(normalized)
   }
 }

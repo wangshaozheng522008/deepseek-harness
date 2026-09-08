@@ -1,4 +1,5 @@
 dist/
 runtime/
+media/vendor/
 *.vsix
 .sessions/

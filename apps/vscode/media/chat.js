@@ -24,8 +24,8 @@ const pluginIncomplete = /** @type {HTMLParagraphElement} */ (document.getElemen
 const pluginCloseBtn = /** @type {HTMLButtonElement} */ (document.getElementById('plugin-close'))
 const contextUsageEl = /** @type {HTMLElement} */ (document.getElementById('context-usage'))
 const contextDetailEl = /** @type {HTMLElement} */ (document.getElementById('context-detail'))
-const turnInputTokensEl = /** @type {HTMLElement} */ (document.getElementById('turn-input-tokens'))
-const turnOutputTokensEl = /** @type {HTMLElement} */ (document.getElementById('turn-output-tokens'))
+const sessionInputTokensEl = /** @type {HTMLElement} */ (document.getElementById('session-input-tokens'))
+const sessionOutputTokensEl = /** @type {HTMLElement} */ (document.getElementById('session-output-tokens'))
 const cacheHitEl = /** @type {HTMLElement} */ (document.getElementById('cache-hit'))
 
 // Deduplication: prevent rendering the same message twice even if we get duplicate events
@@ -155,7 +155,7 @@ function formatTokens(value) {
   return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(value)
 }
 
-/** @param {{ contextTokens?: number, contextWindow?: number, turnInputTokens: number, turnOutputTokens: number, cacheHitRate?: number }} metrics */
+/** @param {{ contextTokens?: number, contextWindow?: number, sessionInputTokens: number, sessionOutputTokens: number, cacheHitRate?: number }} metrics */
 function showUsageMetrics(metrics) {
   const hasContext = metrics.contextTokens !== undefined && metrics.contextWindow !== undefined
     && metrics.contextWindow > 0
@@ -165,11 +165,208 @@ function showUsageMetrics(metrics) {
   contextDetailEl.textContent = metrics.contextTokens === undefined
     ? '-- / --'
     : `${formatTokens(metrics.contextTokens)} / ${metrics.contextWindow === undefined ? '--' : formatTokens(metrics.contextWindow)}`
-  turnInputTokensEl.textContent = metrics.turnInputTokens > 0 ? formatTokens(metrics.turnInputTokens) : '--'
-  turnOutputTokensEl.textContent = metrics.turnOutputTokens > 0 ? formatTokens(metrics.turnOutputTokens) : '--'
+  sessionInputTokensEl.textContent = metrics.sessionInputTokens > 0 ? formatTokens(metrics.sessionInputTokens) : '--'
+  sessionOutputTokensEl.textContent = metrics.sessionOutputTokens > 0 ? formatTokens(metrics.sessionOutputTokens) : '--'
   cacheHitEl.textContent = metrics.cacheHitRate === undefined
     ? '--'
     : `${(metrics.cacheHitRate * 100).toFixed(1)}%`
+}
+
+/** @param {HTMLElement} element @param {string} text */
+function renderMarkdown(element, text) {
+  const markdown = globalThis.marked
+  const purifier = globalThis.DOMPurify
+  if (typeof markdown?.parse !== 'function' || typeof purifier?.sanitize !== 'function') {
+    element.textContent = text
+    return
+  }
+  const rendered = markdown.parse(text, { async: false, breaks: true, gfm: true })
+  element.innerHTML = purifier.sanitize(rendered, {
+    FORBID_ATTR: ['style'],
+    FORBID_TAGS: ['button', 'embed', 'form', 'iframe', 'object', 'option', 'select', 'style', 'textarea'],
+    USE_PROFILES: { html: true },
+  })
+  for (const link of element.querySelectorAll('a[href]')) {
+    link.setAttribute('target', '_blank')
+    link.setAttribute('rel', 'noopener noreferrer')
+  }
+}
+
+messagesEl.addEventListener('click', (event) => {
+  const link = event.target instanceof Element ? event.target.closest('.markdown-body a[href]') : null
+  if (!(link instanceof HTMLAnchorElement)) return
+  const href = link.getAttribute('href')
+  if (href === null || !/^(https?:|mailto:)/iu.test(href)) return
+  event.preventDefault()
+  vscode.postMessage({ type: 'openExternal', href })
+})
+
+/** @param {HTMLElement} card @param {string[]} selected @param {string|undefined} custom */
+function showQuestionAnswer(card, selected, custom) {
+  const controls = card.querySelector('.question-controls')
+  if (controls !== null) controls.remove()
+  const answerText = custom ?? (selected.join(', ') || 'No selection')
+  const answer = document.createElement('div')
+  answer.className = 'question-answer'
+  answer.textContent = answerText
+  card.querySelector('.question-body')?.appendChild(answer)
+  const summary = card.querySelector('.question-summary')
+  const summaryAnswer = card.querySelector('.question-summary-answer')
+  if (summary instanceof HTMLButtonElement && summaryAnswer !== null) {
+    summary.hidden = false
+    summary.setAttribute('aria-expanded', 'false')
+    summaryAnswer.textContent = answerText
+  }
+  card.classList.add('answered', 'collapsed')
+}
+
+/** @param {import('./types').UserQuestion} question */
+function renderUserQuestion(question) {
+  const card = document.createElement('section')
+  card.className = 'question-card'
+  card.dataset.questionId = question.id
+
+  const summary = document.createElement('button')
+  summary.type = 'button'
+  summary.className = 'question-summary'
+  summary.hidden = true
+  const summaryLabel = document.createElement('span')
+  summaryLabel.className = 'question-summary-label'
+  summaryLabel.textContent = question.header ?? question.question
+  const summaryAnswer = document.createElement('span')
+  summaryAnswer.className = 'question-summary-answer'
+  summary.append(summaryLabel, summaryAnswer)
+  summary.addEventListener('click', () => {
+    const collapsed = card.classList.toggle('collapsed')
+    summary.setAttribute('aria-expanded', String(!collapsed))
+  })
+  const body = document.createElement('div')
+  body.className = 'question-body'
+  card.append(summary, body)
+
+  if (question.header !== undefined) {
+    const header = document.createElement('div')
+    header.className = 'question-header'
+    header.textContent = question.header
+    body.appendChild(header)
+  }
+  const title = document.createElement('div')
+  title.className = 'question-title'
+  title.textContent = question.question
+  body.appendChild(title)
+  if (question.detail !== undefined) {
+    const detail = document.createElement('div')
+    detail.className = 'question-detail'
+    detail.textContent = question.detail
+    body.appendChild(detail)
+  }
+  if (question.answer !== undefined) {
+    showQuestionAnswer(card, question.answer.selected, question.answer.custom)
+    return card
+  }
+
+  const controls = document.createElement('div')
+  controls.className = 'question-controls'
+  const submit = (selected, custom) => {
+    for (const control of controls.querySelectorAll('button, input, textarea')) control.disabled = true
+    vscode.postMessage({
+      type: 'answerQuestion',
+      id: question.id,
+      selected,
+      ...(custom === undefined ? {} : { custom }),
+    })
+  }
+
+  if (question.options !== undefined && question.options.length > 0) {
+    const selected = new Set()
+    const customInput = document.createElement('input')
+    const confirm = document.createElement('button')
+    const updateConfirm = () => {
+      confirm.disabled = selected.size === 0 && customInput.value.trim() === ''
+    }
+    for (const option of question.options) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'question-option'
+      button.setAttribute('aria-pressed', 'false')
+      const label = document.createElement('span')
+      label.className = 'question-option-label'
+      label.textContent = option.label
+      button.appendChild(label)
+      if (option.description !== undefined) {
+        const description = document.createElement('span')
+        description.className = 'question-option-description'
+        description.textContent = option.description
+        button.appendChild(description)
+      }
+      button.addEventListener('click', () => {
+        if (!question.multiSelect) {
+          submit([option.label])
+          return
+        }
+        if (selected.has(option.label)) selected.delete(option.label)
+        else selected.add(option.label)
+        button.classList.toggle('selected', selected.has(option.label))
+        button.setAttribute('aria-pressed', String(selected.has(option.label)))
+        updateConfirm()
+      })
+      controls.appendChild(button)
+    }
+    customInput.type = 'text'
+    customInput.className = 'question-custom-input'
+    customInput.placeholder = 'Other answer'
+    customInput.addEventListener('input', updateConfirm)
+    confirm.type = 'button'
+    confirm.className = 'question-submit'
+    confirm.textContent = question.multiSelect ? 'Confirm selection' : 'Submit answer'
+    confirm.disabled = true
+    confirm.addEventListener('click', () => {
+      const custom = customInput.value.trim()
+      submit([...selected], custom === '' ? undefined : custom)
+    })
+    customInput.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || confirm.disabled) return
+      event.preventDefault()
+      confirm.click()
+    })
+    controls.append(customInput, confirm)
+  } else {
+    const input = document.createElement('textarea')
+    input.className = 'question-input'
+    input.rows = 2
+    input.placeholder = 'Type your answer'
+    const confirm = document.createElement('button')
+    confirm.type = 'button'
+    confirm.className = 'question-submit'
+    confirm.textContent = 'Submit answer'
+    confirm.disabled = true
+    input.addEventListener('input', () => {
+      confirm.disabled = input.value.trim() === ''
+    })
+    confirm.addEventListener('click', () => submit([], input.value.trim()))
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.shiftKey || confirm.disabled) return
+      event.preventDefault()
+      confirm.click()
+    })
+    controls.append(input, confirm)
+  }
+  body.appendChild(controls)
+  return card
+}
+
+/** Insert a question immediately below the latest Thinking block. */
+function insertQuestionMessage(message) {
+  const reasoningMessages = messagesEl.querySelectorAll('.message-reasoning')
+  let anchor = reasoningMessages.item(reasoningMessages.length - 1)
+  if (!(anchor instanceof HTMLElement)) {
+    messagesEl.appendChild(message)
+    return
+  }
+  while (anchor.nextElementSibling?.classList.contains('message-question') === true) {
+    anchor = /** @type {HTMLElement} */ (anchor.nextElementSibling)
+  }
+  anchor.after(message)
 }
 
 /**
@@ -187,7 +384,10 @@ function appendMessage(message) {
   el.className = `message message-${message.role}`
   el.dataset.id = message.id
 
-  if (message.role === 'reasoning') {
+  if (message.userQuestion !== undefined) {
+    el.classList.add('message-question')
+    el.appendChild(renderUserQuestion(message.userQuestion))
+  } else if (message.role === 'reasoning') {
     const toggle = document.createElement('div')
     toggle.className = 'reasoning-toggle collapsed'
     toggle.dataset.status = message.reasoningStatus ?? 'completed'
@@ -198,8 +398,8 @@ function appendMessage(message) {
     toggle.setAttribute('tabindex', '0')
     toggle.setAttribute('aria-expanded', 'false')
     const body = document.createElement('div')
-    body.className = 'reasoning-body collapsed'
-    body.textContent = message.text
+    body.className = 'reasoning-body markdown-body collapsed'
+    renderMarkdown(body, message.text)
     const toggleReasoning = () => {
       toggle.classList.toggle('collapsed')
       body.classList.toggle('collapsed')
@@ -219,7 +419,12 @@ function appendMessage(message) {
   } else {
     const textEl = document.createElement('div')
     textEl.className = 'message-text'
-    textEl.textContent = message.text
+    if (message.role === 'assistant' || message.role === 'user') {
+      textEl.classList.add('markdown-body')
+      renderMarkdown(textEl, message.text)
+    } else {
+      textEl.textContent = message.text
+    }
     el.appendChild(textEl)
     el.dataset.textSelector = '.message-text'
   }
@@ -240,7 +445,8 @@ function appendMessage(message) {
     bar.appendChild(deny)
     el.appendChild(bar)
   }
-  messagesEl.appendChild(el)
+  if (message.userQuestion !== undefined) insertQuestionMessage(el)
+  else messagesEl.appendChild(el)
   messagesEl.scrollTop = messagesEl.scrollHeight
 }
 
@@ -262,7 +468,8 @@ function updateMessage(id, text, reasoningStatus) {
     const selector = wrapper.dataset.textSelector ?? '.message-text'
     const el = wrapper.querySelector(selector)
     if (el !== null) {
-      el.textContent = text
+      if (el.classList.contains('markdown-body')) renderMarkdown(/** @type {HTMLElement} */ (el), text)
+      else el.textContent = text
       messagesEl.scrollTop = messagesEl.scrollHeight
       return
     }
@@ -277,6 +484,12 @@ function updateMessage(id, text, reasoningStatus) {
 function approvalResolved(id) {
   const bar = messagesEl.querySelector(`[data-approval-id="${cssEscape(id)}"]`)
   if (bar !== null) bar.remove()
+}
+
+/** @param {string} id @param {string[]} selected @param {string|undefined} custom */
+function userQuestionResolved(id, selected, custom) {
+  const card = messagesEl.querySelector(`[data-question-id="${cssEscape(id)}"]`)
+  if (card instanceof HTMLElement) showQuestionAnswer(card, selected, custom)
 }
 
 /** @param {string} str */
@@ -295,6 +508,9 @@ window.addEventListener('message', (event) => {
       break
     case 'approvalResolved':
       approvalResolved(msg.id)
+      break
+    case 'userQuestionResolved':
+      userQuestionResolved(msg.id, msg.selected, msg.custom)
       break
     case 'showUsageMetrics':
       showUsageMetrics(msg.metrics)

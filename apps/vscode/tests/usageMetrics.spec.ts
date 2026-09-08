@@ -16,8 +16,8 @@ describe('UsageMetricsTracker', () => {
     }))).toEqual({
       contextTokens: 8_000,
       contextWindow: 128_000,
-      turnInputTokens: 8_000,
-      turnOutputTokens: 500,
+      sessionInputTokens: 8_000,
+      sessionOutputTokens: 500,
       cacheHitRate: 0.75,
     })
   })
@@ -35,23 +35,29 @@ describe('UsageMetricsTracker', () => {
       turn: 1,
       step: 1,
       usage: { inputTokens: 100, outputTokens: 30 },
-    }))).toEqual({ contextTokens: 100, turnInputTokens: 100, turnOutputTokens: 30, cacheHitRate: 0 })
+    }))).toEqual({ contextTokens: 100, sessionInputTokens: 100, sessionOutputTokens: 30, cacheHitRate: 0 })
   })
 
-  it('keeps capacity while resetting token values for a new turn', () => {
+  it('keeps capacity and accumulates token values across the session', () => {
     const tracker = new UsageMetricsTracker()
     tracker.apply(event('request/context', { contextWindow: 64_000 }))
     tracker.apply(event('assistant/message', {
       turn: 1,
       step: 1,
-      usage: { inputTokens: 400, outputTokens: 100 },
+      usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 300 },
     }))
+    tracker.apply(event('turn/start', { turn: 2 }))
 
-    expect(tracker.apply(event('turn/start', { turn: 2 }))).toEqual({
-      contextTokens: 400,
+    expect(tracker.apply(event('assistant/message', {
+      turn: 2,
+      step: 1,
+      usage: { inputTokens: 200, outputTokens: 30, cacheReadTokens: 600 },
+    }))).toEqual({
+      contextTokens: 800,
       contextWindow: 64_000,
-      turnInputTokens: 0,
-      turnOutputTokens: 0,
+      sessionInputTokens: 1_200,
+      sessionOutputTokens: 50,
+      cacheHitRate: 0.75,
     })
   })
 })

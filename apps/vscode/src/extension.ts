@@ -40,7 +40,7 @@ export function activate(context: vscode.ExtensionContext): void {
         updatedAt: Date.now(),
         hydrated: true,
         persisted: false,
-        metrics: { turnInputTokens: 0, turnOutputTokens: 0 },
+        metrics: { sessionInputTokens: 0, sessionOutputTokens: 0 },
       }
       conversations.set(sessionId, conversation)
     }
@@ -50,6 +50,7 @@ export function activate(context: vscode.ExtensionContext): void {
     conversation.messages.push(message)
     conversation.updatedAt = Date.now()
     view.postMessage({ type: 'appendMessage', message })
+    if (message.userQuestion !== undefined) view.show()
   }
   const updateMessage = (id: string, text: string, reasoningStatus?: 'thinking' | 'completed'): void => {
     const sessionId = manager?.sessionId
@@ -69,6 +70,16 @@ export function activate(context: vscode.ExtensionContext): void {
   }
   const onApprovalResolved = (id: string): void => {
     view.postMessage({ type: 'approvalResolved', id })
+  }
+  const onUserQuestionResolved = (
+    id: string,
+    answer: { selected: string[]; custom?: string },
+  ): void => {
+    const sessionId = manager?.sessionId
+    const conversation = sessionId === undefined ? undefined : conversations.get(sessionId)
+    const message = conversation?.messages.find(entry => entry.userQuestion?.id === id)
+    if (message?.userQuestion !== undefined) message.userQuestion.answer = answer
+    view.postMessage({ type: 'userQuestionResolved', id, ...answer })
   }
   const onSessionStatus = (status: 'idle' | 'running'): void => {
     runtimeState.running = status === 'running'
@@ -93,6 +104,7 @@ export function activate(context: vscode.ExtensionContext): void {
     appendMessage,
     updateMessage,
     onApprovalResolved,
+    onUserQuestionResolved,
     onSessionStatus,
     onUsageMetrics,
     line => output.appendLine(line),

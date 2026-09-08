@@ -27,7 +27,7 @@ export interface ConversationState {
   hydrated: boolean
   /** Whether the persistence backend currently has a transcript. */
   persisted: boolean
-  /** Latest token accounting for this conversation. */
+  /** Session-wide token accounting for this conversation. */
   metrics: UsageMetrics
 }
 
@@ -65,7 +65,7 @@ const getConversation = (ctx: CommandContext, sessionId: string): ConversationSt
       updatedAt: Date.now(),
       hydrated: false,
       persisted: false,
-      metrics: { turnInputTokens: 0, turnOutputTokens: 0 },
+      metrics: { sessionInputTokens: 0, sessionOutputTokens: 0 },
     }
     ctx.conversations.set(sessionId, conversation)
   }
@@ -99,7 +99,7 @@ async function publishSessions(ctx: CommandContext): Promise<void> {
         updatedAt: entry.mtime,
         hydrated: false,
         persisted: true,
-        metrics: { turnInputTokens: 0, turnOutputTokens: 0 },
+        metrics: { sessionInputTokens: 0, sessionOutputTokens: 0 },
       })
     } else {
       conversation.persisted = true
@@ -155,10 +155,10 @@ export function registerCommands(ctx: CommandContext): vscode.Disposable[] {
       updatedAt: Date.now(),
       hydrated: true,
       persisted: false,
-      metrics: { turnInputTokens: 0, turnOutputTokens: 0 },
+      metrics: { sessionInputTokens: 0, sessionOutputTokens: 0 },
     })
     ctx.view.postMessage({ type: 'renderMessages', messages: [] })
-    ctx.view.postMessage({ type: 'showUsageMetrics', metrics: { turnInputTokens: 0, turnOutputTokens: 0 } })
+    ctx.view.postMessage({ type: 'showUsageMetrics', metrics: { sessionInputTokens: 0, sessionOutputTokens: 0 } })
     ctx.view.postMessage({ type: 'sessionReady', sessionId })
     appendConversationMessage(ctx, { id: `sys-${Date.now()}`, role: 'system', text: `New session: ${sessionId}` })
     await publishSessions(ctx)
@@ -272,6 +272,13 @@ export function registerCommands(ctx: CommandContext): vscode.Disposable[] {
     manager.approval?.resolve(approvalId, 'rejected')
   }))
 
+  disposables.push(vscode.commands.registerCommand(
+    'dsh.answerQuestion',
+    (id: string, selected: string[], custom?: string) => {
+      manager.answerUserQuestion(id, selected, custom)
+    },
+  ))
+
   disposables.push(vscode.commands.registerCommand('dsh.stop', async () => {
     try {
       await manager.cancel()
@@ -344,7 +351,7 @@ async function switchSession(ctx: CommandContext, id: string): Promise<void> {
     } else {
       conversation.messages.length = 0
       ctx.view.postMessage({ type: 'renderMessages', messages: [] })
-      ctx.view.postMessage({ type: 'showUsageMetrics', metrics: { turnInputTokens: 0, turnOutputTokens: 0 } })
+      ctx.view.postMessage({ type: 'showUsageMetrics', metrics: { sessionInputTokens: 0, sessionOutputTokens: 0 } })
       await ctx.manager.restoreSession(id)
       conversation.hydrated = true
       conversation.persisted = true
@@ -439,6 +446,16 @@ export function createWebviewMessageRouter(options: RouterOptions): (msg: Webvie
       case 'deny':
         void vscode.commands.executeCommand('dsh.denyTool', msg.id)
         break
+      case 'answerQuestion':
+        void vscode.commands.executeCommand('dsh.answerQuestion', msg.id, msg.selected, msg.custom)
+        break
+      case 'openExternal': {
+        const uri = vscode.Uri.parse(msg.href)
+        if (uri.scheme === 'https' || uri.scheme === 'http' || uri.scheme === 'mailto') {
+          void vscode.env.openExternal(uri)
+        }
+        break
+      }
       case 'stop':
         void vscode.commands.executeCommand('dsh.stop')
         break

@@ -361,6 +361,12 @@ importers:
       '@deepseek-ai/dsh-sdk-client':
         specifier: workspace:^
         version: link:../../packages/sdk/client
+      dompurify:
+        specifier: 3.4.11
+        version: 3.4.11
+      marked:
+        specifier: 16.4.2
+        version: 16.4.2
     devDependencies:
       '@types/node':
         specifier: ^22.19.0

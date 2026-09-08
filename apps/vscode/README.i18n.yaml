@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/vscode/README.md
-README.md: ae8d022c34158472365f9d12f9231498f13cda38
-README.zh.md: 23f584ad4382dc5cb09080cc9472ee427f63e42b
+README.md: b04c4a3efe730dc42f10002586b3705d6c898401
+README.zh.md: 32937ca6ca715ea91a5b8cc6115d6bc8fbcb6aa4

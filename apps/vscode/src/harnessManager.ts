@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url'
 import type { HarnessClient, HarnessNotification } from '@deepseek-ai/dsh-sdk-client'
 import { buildContextPrefix } from './contextProvider'
 import { ApprovalBridge } from './approvalBridge'
-import type { ChatMessage } from './types'
+import type { ChatMessage, UserQuestion } from './types'
 import { UsageMetricsTracker, type UsageMetrics } from './usageMetrics'
 
 /** Options for {@link HarnessManager.start}. */
@@ -40,6 +40,9 @@ export type OnChatMessageUpdate = (id: string, text: string, reasoningStatus?: '
 
 /** Callback when an approval is resolved (dismiss the pending card). */
 export type OnApprovalResolved = (id: string) => void
+
+/** Callback when an in-chat model question is answered. */
+export type OnUserQuestionResolved = (id: string, answer: NonNullable<UserQuestion['answer']>) => void
 
 /** Callback when the session status changes. */
 export type OnSessionStatus = (status: 'idle' | 'running') => void
@@ -72,6 +75,7 @@ export class HarnessManager {
   private readonly onChatMessage: OnChatMessage
   private readonly onChatMessageUpdate: OnChatMessageUpdate
   private readonly onApprovalResolved: OnApprovalResolved
+  private readonly onUserQuestionResolved: OnUserQuestionResolved
   private readonly onSessionStatus: OnSessionStatus
   private readonly onUsageMetrics: OnUsageMetrics
   private readonly onLog: OnLog
@@ -80,6 +84,7 @@ export class HarnessManager {
    * @param onChatMessage - new message callback.
    * @param onChatMessageUpdate - streaming update callback.
    * @param onApprovalResolved - approval dismissed callback.
+  * @param onUserQuestionResolved - model question answered callback.
    * @param onSessionStatus - status change callback.
   * @param onUsageMetrics - token metric callback.
    */
@@ -87,6 +92,7 @@ export class HarnessManager {
     onChatMessage: OnChatMessage,
     onChatMessageUpdate: OnChatMessageUpdate,
     onApprovalResolved: OnApprovalResolved,
+    onUserQuestionResolved: OnUserQuestionResolved,
     onSessionStatus: OnSessionStatus,
     onUsageMetrics: OnUsageMetrics,
     onLog: OnLog = () => {},
@@ -94,6 +100,7 @@ export class HarnessManager {
     this.onChatMessage = onChatMessage
     this.onChatMessageUpdate = onChatMessageUpdate
     this.onApprovalResolved = onApprovalResolved
+    this.onUserQuestionResolved = onUserQuestionResolved
     this.onSessionStatus = onSessionStatus
     this.onUsageMetrics = onUsageMetrics
     this.onLog = onLog
@@ -117,7 +124,11 @@ export class HarnessManager {
    */
   async start(options: HarnessStartOptions): Promise<void> {
     if (this.client !== undefined) await this.close()
-    this.approvalBridge = new ApprovalBridge(this.onChatMessage, this.onApprovalResolved)
+    this.approvalBridge = new ApprovalBridge(
+      this.onChatMessage,
+      this.onApprovalResolved,
+      this.onUserQuestionResolved,
+    )
     const sdkUrl = pathToFileURL(join(__dirname, '..', 'runtime', 'node_modules', '@deepseek-ai', 'dsh-sdk-client', 'lib', 'index.js'))
     const { HarnessClient: RuntimeHarnessClient } = await import(sdkUrl.href) as typeof import('@deepseek-ai/dsh-sdk-client')
     const client = new RuntimeHarnessClient({
@@ -153,6 +164,7 @@ export class HarnessManager {
           questions: Array<{
             id: string
             question: string
+            header?: string
             detail?: string
             options?: Array<{ label: string; description?: string }>
             multiSelect?: boolean
@@ -162,6 +174,11 @@ export class HarnessManager {
       throw new Error(`unknown request method: ${method}`)
     })
     this.client = client
+  }
+
+  /** Resolve an in-chat model question. */
+  answerUserQuestion(id: string, selected: string[], custom?: string): void {
+    this.approvalBridge?.resolveUserQuestion(id, { selected, ...(custom === undefined ? {} : { custom }) })
   }
 
   /**
